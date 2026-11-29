@@ -9,6 +9,7 @@ except ImportError:
         from PySide2 import QtCore, QtGui, QtWidgets
     except ImportError:
         from PySide6 import QtCore, QtGui, QtWidgets
+from .display_units import LengthDisplaySpinBox, number, length
 from .cutouts import CUTOUT_ROLES, CUTOUT_TYPES, CUTOUT_MODES, MAX_PATTERNS, MAX_ENABLED_CUTOUTS, PATTERN_DEFAULTS, parse_patterns, encode_patterns, pattern_instances, cutout_polygon, CNC_POLYGON_TYPES, cutout_profile_segments, pattern_cut_count
 from .stencil_text import TEXT_FONTS, ENGRAVING_FONTS, RUNE_FONT, text_profiles, check_text_web, minimum_text_size
 from .parameters import bottom_bounds, mid_bounds, top_bounds, plate_holes, arm_brace_layouts, arm_layouts, strap_slots, stack_holes, upper_clamp_active, underside_clamp_active, keystone_active, mid_tabs
@@ -876,7 +877,7 @@ class AirflowEditor(QtWidgets.QWidget):
     changed=QtCore.Signal(str)
     metadataChanged=QtCore.Signal(str)
     def __init__(self,get_parameters):
-        super().__init__();self.get_parameters=get_parameters;self.patterns=[];self.inputs={};self._selected_index=-1;self._patterns_revision=0
+        super().__init__();self._inches=False;self.get_parameters=get_parameters;self.patterns=[];self.inputs={};self._selected_index=-1;self._patterns_revision=0
         layout=QtWidgets.QVBoxLayout(self)
         note=QtWidgets.QLabel('Add a pattern, then select it to edit and press Apply to pattern. Through-cut openings need a minimum carbon web. Blind pockets may overlap holes, slots, cutouts and outer edges to form open-ended cable channels; they retain at least half the plate thickness where the plate is intact. Inactive parts retain their patterns. Use Interior for through vents, Pocket for shallow channels, or Outline notch to remove a full-depth edge section. Crossing mounting holes with pockets can weaken hardware support; inspect the final CAD model.');note.setWordWrap(True);layout.addWidget(note)
         self.copy_to_pad=QtWidgets.QCheckBox('Copy matching airflow openings into the LiPo pad')
@@ -903,7 +904,7 @@ class AirflowEditor(QtWidgets.QWidget):
         for keys,title in ((('width','length'),'Width / length'),(('x','y'),'Centre U / V'),(('columns','rows'),'Columns / rows'),(('pitch_x','pitch_y'),'Pitch U / V'),(('rotation',),'Rotation')):
             row=QtWidgets.QWidget();line=QtWidgets.QHBoxLayout(row);line.setContentsMargins(0,0,0,0)
             for key in keys:
-                integer=key in ('columns','rows');control=QtWidgets.QSpinBox() if integer else QtWidgets.QDoubleSpinBox()
+                integer=key in ('columns','rows');control=QtWidgets.QSpinBox() if integer else LengthDisplaySpinBox()
                 if integer:control.setRange(1,20)
                 else:
                     control.setDecimals(3 if key in ('x','y') else 2);control.setRange(-700 if key in ('x','y') else -360 if key=='rotation' else .5,700 if key in ('x','y') else 360 if key=='rotation' else 500)
@@ -918,7 +919,7 @@ class AirflowEditor(QtWidgets.QWidget):
             mirror_layout.addWidget(control)
         form.addRow('Mirror shape',mirror_row)
         self.arc_angle_label=QtWidgets.QLabel('Arc bend')
-        self.arc_angle=QtWidgets.QDoubleSpinBox()
+        self.arc_angle=LengthDisplaySpinBox()
         self.arc_angle.setDecimals(1)
         self.arc_angle.setRange(-170.,170.)
         self.arc_angle.setSingleStep(5.)
@@ -936,7 +937,7 @@ class AirflowEditor(QtWidgets.QWidget):
         self.text_font.setToolTip('Runic engraving supports both Interior through-cuts and blind Pocket lettering. All other fonts are blind pockets. Use Fit lettering to CNC rules after choosing a style and operation.')
         form.addRow(self.text_font_label,self.text_font)
         self.text_dot_label=QtWidgets.QLabel('Dot diameter')
-        self.text_dot=QtWidgets.QDoubleSpinBox();self.text_dot.setRange(1.,10.);self.text_dot.setDecimals(2);self.text_dot.setSuffix(' mm');self.text_dot.setValue(1.)
+        self.text_dot=LengthDisplaySpinBox();self.text_dot.setRange(1.,10.);self.text_dot.setDecimals(2);self.text_dot.setSuffix(' mm');self.text_dot.setValue(1.)
         form.addRow(self.text_dot_label,self.text_dot)
         self.text_fit=QtWidgets.QPushButton('Fit lettering to CNC rules');self.text_fit.clicked.connect(self.fit_lettering)
         self.text_fit.setToolTip('Fit the lettering to its selected stroke diameter (at least the selected cutter diameter), preserving the selected cutter-radius rule. Runic through-cuts also respect the minimum material web. Exact placement is checked on Create / Update.')
@@ -951,7 +952,7 @@ class AirflowEditor(QtWidgets.QWidget):
         self.shape.currentIndexChanged.connect(self.update_shape_controls)
         self.mode.currentIndexChanged.connect(self.update_text_size_hint)
         self.update_shape_controls()
-        self.depth=QtWidgets.QDoubleSpinBox()
+        self.depth=LengthDisplaySpinBox()
         self.depth.setDecimals(2);self.depth.setRange(.1,50.);self.depth.setSingleStep(.1)
         self.depth.setSuffix(' mm');self.depth.setValue(PATTERN_DEFAULTS['depth'])
         self.depth.setToolTip('Blind machining depth, from the upper face (or outer side of camera plates). Maximum: half of the carbon thickness. This is not a through-cut.')
@@ -1058,7 +1059,7 @@ class AirflowEditor(QtWidgets.QWidget):
         self._last_auto_role=None
         self.auto_operation=QtWidgets.QComboBox();self.auto_operation.addItems(('Through cuts','Blind pockets'))
         auto_form.addRow('Airflow operation',self.auto_operation)
-        self.auto_depth=QtWidgets.QDoubleSpinBox();self.auto_depth.setDecimals(2)
+        self.auto_depth=LengthDisplaySpinBox();self.auto_depth.setDecimals(2)
         self.auto_depth.setRange(.1,50);self.auto_depth.setValue(.5)
         self.auto_depth.setSuffix(' mm');self.auto_depth.setSingleStep(.1)
         self.auto_depth_label=QtWidgets.QLabel('Auto pocket depth')
@@ -1103,6 +1104,41 @@ class AirflowEditor(QtWidgets.QWidget):
         return ([(title,getattr(self,attr)) for title,attr in _AIRFLOW_SEARCH_CONTROLS]
                 + [(title,self.inputs[key]) for title,key in _AIRFLOW_SEARCH_INPUTS])
 
+    def set_inches(self, inches):
+        if self._inches == bool(inches):return
+        self._inches = bool(inches)
+        for control in (*self.inputs.values(), self.text_dot, self.auto_depth):
+            if isinstance(control, LengthDisplaySpinBox):
+                control.set_inches(inches)
+        for i in range(self.auto_web.count()):
+            self.auto_web.setItemText(i, self._length(self.auto_web.itemData(i)))
+        # Do not publish/reload patterns: switching units must preserve unapplied edits.
+        blocked = self.pattern_list.blockSignals(True)
+        try:
+            for i in range(self.pattern_list.count()):
+                item = self.pattern_list.item(i)
+                description = self.pattern_text(i)
+                pattern = self.patterns[i]
+                item.setText(description)
+                item.setToolTip(self._pattern_tooltip(description, pattern))
+            self.filter_patterns()
+        finally:
+            self.pattern_list.blockSignals(blocked)
+        self.depth.setToolTip(f'Machine from the upper/outside surface. Maximum depth: {self._length(self.depth.maximum())}.')
+        self.auto_depth.setToolTip(f'Blind recess depth must be at most half the target carbon thickness: {self._length(self.auto_depth.maximum())}.')
+        self.update_text_size_hint()
+        self.preview.update()
+
+    def _number(self, mm, fmt='g'):
+        return number(mm, self._inches, fmt)
+
+    def _length(self, mm, fmt='g'):
+        return length(mm, self._inches, fmt)
+
+    def _pattern_tooltip(self, description, p):
+        return (description+'\nRotation '+str(p['rotation'])+' degrees; grid '+str(p['columns'])+' x '+str(p['rows'])+'; pitch '+self._number(p['pitch_x'])+' / '+self._length(p['pitch_y'])+
+                ('\nCheck Keep to retain this generated opening during Randomize. Mirrored partners share this setting.' if p.get('auto_group') else ''))
+
     def update_coordinates(self,*args):
         camera=self.role.currentData() in CAMERA_ROLES
         self.coordinates.setText('U = Y offset from nominal camera centre. V = height above bottom plate upper face. Width is along U; length is along V.' if camera else
@@ -1128,7 +1164,7 @@ class AirflowEditor(QtWidgets.QWidget):
         self.depth_label.setVisible(pocket);self.depth.setVisible(pocket)
         max_depth=max(.1,self._plate_thickness(self.role.currentData())*.5)
         self.depth.setMaximum(max_depth)
-        self.depth.setToolTip(f'Machine from the upper/outside surface, with at least {max_depth:g} mm carbon remaining. Maximum depth: {max_depth:g} mm.')
+        self.depth.setToolTip(f'Machine from the upper/outside surface, with at least {self._length(max_depth)} carbon remaining. Maximum depth: {self._length(max_depth)}.')
         if hasattr(self,'auto_role'):self.update_auto_limits()
 
     def update_auto_styles(self,*args):
@@ -1141,7 +1177,7 @@ class AirflowEditor(QtWidgets.QWidget):
         self.auto_depth.setMaximum(max_depth)
         pockets=self.auto_operation.currentIndex()==1
         self.auto_depth_label.setVisible(pockets);self.auto_depth.setVisible(pockets)
-        self.auto_depth.setToolTip(f'Blind recess depth must be at most half the target carbon thickness: {max_depth:g} mm.')
+        self.auto_depth.setToolTip(f'Blind recess depth must be at most half the target carbon thickness: {self._length(max_depth)}.')
 
     @staticmethod
     def _qt_path_has_area(path):
@@ -1482,7 +1518,7 @@ class AirflowEditor(QtWidgets.QWidget):
                     f'{accepted_groups} groups ({trials} local candidates; '
                     f'{time.perf_counter()-started:.2f} s). '
                     f'{kept_groups} previous groups kept; cutter-radius profiles, '
-                    f'{required_web:g} mm minimum web. Check plate cuts in CAD before export.')
+                    f'{self._length(required_web)} minimum web. Check plate cuts in CAD before export.')
             else:
                 self.patterns=old
         except (ValueError,RuntimeError,TypeError,OverflowError) as exc:
@@ -1527,7 +1563,7 @@ class AirflowEditor(QtWidgets.QWidget):
             # generate cutter profiles while the user is still typing.
             suffix=(' — increase size or press Fit lettering.'
                     if item['width']<width-.021 or item['length']<height-.021 else '')
-            self.text_size_hint.setText(f'Fit size: {width:.2f} × {height:.2f} mm{suffix}')
+            self.text_size_hint.setText(f'Fit size: {self._number(width, ".2f")} × {self._length(height, ".2f")}{suffix}')
             self.text_size_hint.setStyleSheet('color: #a45b00;' if suffix else '')
         except ValueError as exc:
             self.text_size_hint.setText(str(exc));self.text_size_hint.setStyleSheet('color: #a45b00;')
@@ -1611,8 +1647,7 @@ class AirflowEditor(QtWidgets.QWidget):
         for i,p in enumerate(self.patterns):
             description=self.pattern_text(i)
             item=QtWidgets.QListWidgetItem(description)
-            item.setToolTip(description+'\nRotation '+str(p['rotation'])+' degrees; grid '+str(p['columns'])+' x '+str(p['rows'])+'; pitch '+str(p['pitch_x'])+' / '+str(p['pitch_y'])+' mm'+
-                            ('\nCheck Keep to retain this generated opening during Randomize. Mirrored partners share this setting.' if p.get('auto_group') else ''))
+            item.setToolTip(self._pattern_tooltip(description,p))
             if p.get('auto_group'):
                 item.setFlags(item.flags()|QtCore.Qt.ItemIsUserCheckable)
                 item.setCheckState(QtCore.Qt.Checked if p['auto_keep'] else QtCore.Qt.Unchecked)
@@ -1632,9 +1667,9 @@ class AirflowEditor(QtWidgets.QWidget):
 
     def pattern_text(self,index):
         p=self.patterns[index]
-        size=f"Ø{p['width']:g} mm" if p['shape']=='Circle' else f"{p['width']:g} × {p['length']:g} mm"
+        size=f"Ø{self._length(p['width'])}" if p['shape']=='Circle' else f"{self._number(p['width'])} × {self._length(p['length'])}"
         label=(' · '+p['text']+' ('+p['text_font']+')') if p['shape']=='Text' else ''
-        return f"#{index+1} · {ROLE_LABELS[p['role']]} · {p['mode']} · {p['columns']*p['rows']} × {p['shape']} · {size}"+label+(f" · bend {p['arc_angle']:g}°" if p['shape']=='Arc slot' else '')+f" · ({p['x']:g}, {p['y']:g})"+(f" · depth {p['depth']:g} mm" if p['mode']=='Pocket' else '')+(' [off]' if not p['enabled'] else '')+(' · Keep' if p.get('auto_keep') else '')+(' · LiPo insert' if p.get('pad_insert') else '')
+        return f"#{index+1} · {ROLE_LABELS[p['role']]} · {p['mode']} · {p['columns']*p['rows']} × {p['shape']} · {size}"+label+(f" · bend {p['arc_angle']:g}°" if p['shape']=='Arc slot' else '')+f" · ({self._number(p['x'])}, {self._length(p['y'])})"+(f" · depth {self._length(p['depth'])}" if p['mode']=='Pocket' else '')+(' [off]' if not p['enabled'] else '')+(' · Keep' if p.get('auto_keep') else '')+(' · LiPo insert' if p.get('pad_insert') else '')
 
     def filter_patterns(self,*args):
         tokens=self.find_pattern.text().casefold().split();role=self.filter_role.currentData();shown=0

@@ -1,6 +1,7 @@
 """Hardware display controls. Nut seats are editable under Hardware / Nut retention."""
 import FreeCAD as App,FreeCADGui as Gui
 from PySide import QtWidgets,QtCore
+from .display_units import LengthDisplaySpinBox, preferred_inches
 from . import hardware_refs as refs
 from .hardware_layout import HARDWARE_GROUPS
 class HardwareDialog(QtWidgets.QDialog):
@@ -14,7 +15,7 @@ class HardwareDialog(QtWidgets.QDialog):
    elif name=='TPU cage screws':w.setToolTip('The separate M3 screws securing the TPU camera cage to the carbon plates, including the four top screws used by an optional action-camera mount.')
    self.groups[name]=w;l.addWidget(w)
   self.nuts=QtWidgets.QCheckBox('Nuts and press nuts (independent of screws)');self.nuts.setChecked(self.o['nuts']);self.nuts.setToolTip('Show or hide all modelled retaining nuts and press nuts without hiding any screw. Screw groups above affect screws only.');l.addWidget(self.nuts)
-  form=QtWidgets.QFormLayout();self.eng=QtWidgets.QDoubleSpinBox();self.eng.setRange(.5,10);self.eng.setValue(self.o['engagement']);self.eng.setSuffix(' mm');form.addRow('Nominal threaded engagement',self.eng);l.addLayout(form)
+  form=QtWidgets.QFormLayout();self.eng=LengthDisplaySpinBox();self.eng.setRange(.5,10);self.eng.setValue(self.o['engagement']);self.eng.setSuffix(' mm');self.eng.set_inches(preferred_inches());form.addRow('Nominal threaded engagement',self.eng);l.addLayout(form)
   self.status=QtWidgets.QLabel('References are excluded from manufacturing exports and do not add a second weight estimate.');self.status.setWordWrap(True);l.addWidget(self.status)
   for title,fn in [('Create / refresh references',self.refresh),('Hide references',lambda:self.visible(False)),('Show references',lambda:self.visible(True)),('Close',self.close)]:
    b=QtWidgets.QPushButton(title);b.clicked.connect(lambda checked=False,fn=fn:self.run(fn));l.addWidget(b)

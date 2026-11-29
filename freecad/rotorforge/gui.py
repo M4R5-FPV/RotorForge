@@ -17,6 +17,8 @@ except ImportError:
     except ImportError:
         from PySide6 import QtCore, QtGui, QtWidgets
 
+from .display_units import LengthDisplaySpinBox, preferred_inches, save_preference, number, length
+
 from .battery import BATTERY_FIELDS,battery_point,groove_segments,LIP_PAD_FIELDS,LIP_PAD_OPTIONS,requested_lip_sides,lip_sides
 from .part_preview import preview_roles,draw_parts,pad_path,pad_text_path
 from .pad_text import PAD_TEXT_FIELDS
@@ -1059,6 +1061,7 @@ class FrameDialog(QtWidgets.QDialog):
         self._startup_started = started
         self._startup_times = {}
         self.airflow = None
+        self._inches = preferred_inches()
         self.setWindowFlags(self.windowFlags() | QtCore.Qt.WindowMaximizeButtonHint)
         self.settings = settings
         self._loaded_hardware_preferences = None
@@ -1188,7 +1191,7 @@ class FrameDialog(QtWidgets.QDialog):
                 control.setRange(1,6);control.setSingleStep(1)
                 control.valueChanged.connect(self.queue_refresh)
             else:
-                control = QtWidgets.QDoubleSpinBox()
+                control = LengthDisplaySpinBox()
                 control.setDecimals(3 if name in FLOATS else 2)
                 control.setRange(-300 if name in ROOT_BOLT_COORDINATES or name in ("StackOffsetY", "StandoffPair3Y", "StandoffPair4Y", "VTXOffsetY", 'CentreSectionY','BatteryX','BatteryY') else 0, 1000)
                 control.setSingleStep(0.05 if name in FLOATS else 0.5)
@@ -1300,7 +1303,7 @@ class FrameDialog(QtWidgets.QDialog):
                 control.valueChanged.connect(self.queue_refresh)
                 if name=='BottomBodyRearReach':
                     control.valueChanged.connect(lambda _value:setattr(self,'_bottom_body_reach_value',None))
-            control.setToolTip(TIPS.get(name, label(name) + (" in millimetres." if name not in FLOATS else ".")))
+            control.setToolTip(TIPS.get(name, label(name) + "."))
             control.setObjectName(name)
             self.controls[name] = control
             field_label = QtWidgets.QLabel(label(name))
@@ -1327,7 +1330,7 @@ class FrameDialog(QtWidgets.QDialog):
                 self.copy_bolt_spacing_button.clicked.connect(self.custom_bolts_from_spacing)
                 field_forms[name].addRow(self.copy_bolt_spacing_button)
             if name == "StandoffHeight":
-                self.front_standoff_height = QtWidgets.QDoubleSpinBox()
+                self.front_standoff_height = LengthDisplaySpinBox()
                 self.front_standoff_height.setDecimals(2)
                 self.front_standoff_height.setSuffix(" mm")
                 self.front_standoff_height.setRange(0.1, 2000)
@@ -1339,6 +1342,13 @@ class FrameDialog(QtWidgets.QDialog):
                 self.standoff_info = QtWidgets.QLabel()
                 self.standoff_info.setWordWrap(True)
                 field_forms[name].addRow(self.standoff_info)
+        self.unit_selector = QtWidgets.QComboBox()
+        self.unit_selector.addItem('Millimetres (mm)', False)
+        self.unit_selector.addItem('Inches (in)', True)
+        self.unit_selector.setCurrentIndex(int(self._inches))
+        self.unit_selector.setToolTip('Changes editable lengths and dimensional readouts only. Models, presets and manufacturing exports retain their original physical dimensions and metric units.')
+        field_forms['PlateDesign'].insertRow(0, 'Measurement units', self.unit_selector)
+        self.unit_selector.currentIndexChanged.connect(self._change_display_units)
         self._startup_times['field widgets']=perf_counter()-controls_started
         # Optical camera preview uses the *currently edited* parameter values,
         # not saved objects or the last generated model. Render on demand because
@@ -1372,7 +1382,8 @@ class FrameDialog(QtWidgets.QDialog):
         self.search_locations['FPV > Camera view > Render camera view']='@camera_view_render'
         self.search_locations['FPV > Camera view > Check tilt range']='@camera_view_sweep'
         self.search_locations['Finishing > Airflow / outlines > Cutout type, outline notch, patterns']='@airflow'
-        self.extra_search_targets={}
+        self.extra_search_targets={'@display_units':('Layout',self.unit_selector)}
+        self.search_locations['Frame > Layout > Measurement units (mm / inches)']='@display_units'
         # Search captions must work even before either heavy workspace exists.
         self._lazy_search_targets={'@camera_view_render':'Camera view','@camera_view_sweep':'Camera view','@airflow':'Airflow / outlines'}
         from .airflow_gui import AIRFLOW_SEARCH_FIELDS
@@ -1470,6 +1481,7 @@ class FrameDialog(QtWidgets.QDialog):
         restore_started=perf_counter()
         self.set_values(read_parameters(settings) if settings else replace(Parameters(), StrapSlotsEnabled=False),
                         defer_refresh=True)
+        self._apply_display_units()
         self._startup_times['parameter restore']=perf_counter()-restore_started
         sizing=QtWidgets.QComboBox();sizing.addItem('Apply motor / prop sizing…');sizing.addItems(tuple(MOTOR_SIZES))
         sizing.activated.connect(lambda i:self.set_values(apply_motor_size(self.values(),sizing.itemText(i))) if i else None)
@@ -1491,6 +1503,38 @@ class FrameDialog(QtWidgets.QDialog):
         self._editor_ready=True
         self._startup_times['widget setup']=perf_counter()-started
         self.preview._startup_callback=self._report_startup_preview
+
+    def _apply_display_units(self):
+        for control in (*self.controls.values(), self.front_standoff_height):
+            if isinstance(control, LengthDisplaySpinBox):
+                control.set_inches(self._inches)
+        # Stock hardware retains its native nominal size in the selector.
+        for choices in (self.front_standoff_sizes, self.rear_standoff_sizes):
+            for i in range(1, choices.count()):
+                mm = choices.itemData(i)
+                choices.setItemText(i, self._length(mm) + (f' ({mm:g} mm)' if self._inches else ''))
+        for name in ('CarbonTextureTile', 'CameraSideScrewRearInset'):
+            self.field_labels[name].setText(label(name).replace(' (mm)', ''))
+        if self.airflow is not None:
+            self.airflow.set_inches(self._inches)
+
+    def _change_display_units(self, _index):
+        self._inches = bool(self.unit_selector.currentData())
+        save_preference(self._inches)
+        self.setUpdatesEnabled(False)
+        try:
+            self._apply_display_units()
+        finally:
+            self.setUpdatesEnabled(True)
+        self.refresh()
+        if self.preview.mass_metrics is not None:
+            self._set_label_if_changed(self.mass_result, self._mass_text(self.preview.mass_metrics))
+
+    def _length(self, mm, fmt='g'):
+        return length(mm, self._inches, fmt)
+
+    def _number(self, mm, fmt='g'):
+        return number(mm, self._inches, fmt)
 
     def _attach_editor_page(self,scroll):
         # Only the active page participates in the visible stack's layout.
@@ -1531,7 +1575,7 @@ class FrameDialog(QtWidgets.QDialog):
         note=QtWidgets.QLabel('Tick any saved top-plate pockets. Disabled pockets are remembered but not used. Overlaps are combined; differing depths create a stepped underside.');note.setWordWrap(True);lay.addWidget(note)
         listing=QtWidgets.QListWidget();lay.addWidget(listing,1)
         for i,v,checked in rows:
-            desc=f"#{i} · {v['shape']} · {v['width']:g} × {v['length']:g} mm · depth {v['depth']:g} mm · ({v['x']:g}, {v['y']:g})"
+            desc=f"#{i} · {v['shape']} · {self._number(v['width'])} × {self._length(v['length'])} · depth {self._length(v['depth'])} · ({self._number(v['x'])}, {self._length(v['y'])})"
             if v['columns']*v['rows']>1:desc+=f" · {v['columns']*v['rows']} instances"
             if not v['enabled']:desc+=' · disabled'
             item=QtWidgets.QListWidgetItem(desc);item.setFlags(item.flags()|QtCore.Qt.ItemIsUserCheckable)
@@ -1540,7 +1584,7 @@ class FrameDialog(QtWidgets.QDialog):
         summary=QtWidgets.QLabel();summary.setWordWrap(True);lay.addWidget(summary)
         def update_summary(*_):
             active=[v['depth'] for j,(_,v,_) in enumerate(rows) if v['enabled'] and listing.item(j).checkState()==QtCore.Qt.Checked]
-            summary.setText(f'{len(active)} enabled patterns selected · minimum total thickness {2*max(active):g} mm' if active else 'No enabled pockets selected.')
+            summary.setText(f'{len(active)} enabled patterns selected · minimum total thickness {self._length(2*max(active))}' if active else 'No enabled pockets selected.')
         listing.itemChanged.connect(update_summary);update_summary()
         actions=QtWidgets.QHBoxLayout();lay.addLayout(actions)
         def select_all(checked):
@@ -1568,6 +1612,7 @@ class FrameDialog(QtWidgets.QDialog):
         editor.set_json(p.CutoutPatterns)
         editor.preview.set_frame_parameters(p)
         editor.get_parameters=self.values
+        editor.set_inches(self._inches)
         self.airflow=editor
         editor.copy_to_pad.setChecked(p.LiPoPadCopyAirflow)
         editor.copy_to_pad.setEnabled(p.LiPoPadEnabled and p.LiPoPadShape!='Pocket insert' and (p.LiPoPadShape=='Mounting plate outline' or p.LiPoPadFollowPlate))
@@ -2131,20 +2176,22 @@ class FrameDialog(QtWidgets.QDialog):
                 invalidate_failed_build(p);metrics=mass_properties(p,build_shapes(p))
             finally:QtWidgets.QApplication.restoreOverrideCursor()
             self.mass_signature=design_signature(p);self.preview.mass_metrics=metrics
-            x,y,z=metrics['frame_cg_mm']
-            text=f"Frame estimate: {metrics['frame_mass_g']:.2f} g • CG X {x:+.2f}, Y {y:+.2f}, Z {z:+.2f} mm\n"
-            text+=f"Carbon {metrics['carbon_mass_g']:.2f} g • standoffs {metrics['standoff_mass_g']:.2f} g • pad {metrics['pad_mass_g']:.2f} g\n"
-            if 'frame_plus_battery_mass_g' in metrics:
-                a,b,c=metrics['frame_plus_battery_cg_mm']
-                text+=f"Frame + reference LiPo: {metrics['frame_plus_battery_mass_g']:.2f} g • CG ({a:+.2f}, {b:+.2f}, {c:+.2f}) mm\n"
-            if 'equipped_mass_g' in metrics:
-                text+=f"Equipped (without LiPo): {metrics['equipped_mass_g']:.2f} g • CG {tuple(round(v,2) for v in metrics['equipped_cg_mm'])} mm\n"
-            if 'loaded_mass_g' in metrics:
-                text+=f"Equipped + LiPo: {metrics['loaded_mass_g']:.2f} g • CG {tuple(round(v,2) for v in metrics['loaded_cg_mm'])} mm\n"
-            text+='Equipment uses editable nominal masses and size-based screw estimates. Verify actual build weight.'
-            self._set_label_if_changed(self.mass_result,text);self.preview.update()
+            self._set_label_if_changed(self.mass_result,self._mass_text(metrics));self.preview.update()
         except Exception as exc:
             self.mass_signature=None;self.preview.mass_metrics=None;self._set_label_if_changed(self.mass_result,'Cannot calculate: '+str(exc))
+
+    def _mass_text(self, metrics):
+        def cg(key):
+            return '(' + ', '.join(self._number(v, '+.2f') for v in metrics[key]) + ') ' + ('in' if self._inches else 'mm')
+        text=f"Frame estimate: {metrics['frame_mass_g']:.2f} g • CG {cg('frame_cg_mm')}\n"
+        text+=f"Carbon {metrics['carbon_mass_g']:.2f} g • standoffs {metrics['standoff_mass_g']:.2f} g • pad {metrics['pad_mass_g']:.2f} g\n"
+        for title, mass_key, cg_key in (
+            ('Frame + reference LiPo','frame_plus_battery_mass_g','frame_plus_battery_cg_mm'),
+            ('Equipped (without LiPo)','equipped_mass_g','equipped_cg_mm'),
+            ('Equipped + LiPo','loaded_mass_g','loaded_cg_mm')):
+            if mass_key in metrics:
+                text+=f"{title}: {metrics[mass_key]:.2f} g • CG {cg(cg_key)}\n"
+        return text+'Equipment uses editable nominal masses and size-based screw estimates. Verify actual build weight.'
 
     def jump_to_control(self, caption):
         name=self.search_locations.get(caption)
@@ -2219,7 +2266,7 @@ class FrameDialog(QtWidgets.QDialog):
         # Migrated arm-derived edges can contain more precision than the
         # displayed millimetres. Keep it until the user edits this dimension.
         self._bottom_body_reach_value=p.BottomBodyRearReach
-        if p.StackPressNuts:self.field_labels['StackMountHeight'].setText(f'Stack support (automatic; actual {stack_reference_z(p)-plate_levels(p)["stack_deck_z"]:.2f} mm)')
+        if p.StackPressNuts:self.field_labels['StackMountHeight'].setText(f'Stack support (automatic; actual {self._length(stack_reference_z(p)-plate_levels(p)["stack_deck_z"], ".2f")})')
         ratio = self.controls["LengthToWidth"]
         ratio.blockSignals(True)
         ratio.setRange(1.0 if p.Layout == "Squashed X" else .65, 1.8)
@@ -2612,7 +2659,7 @@ class FrameDialog(QtWidgets.QDialog):
     def _refresh_impl(self):
         self._sync_interface_shape_choices()
         p = self.values()
-        stack_caption=(f'Stack support (automatic; actual {stack_reference_z(p)-plate_levels(p)["stack_deck_z"]:.2f} mm)' if p.StackPressNuts else label('StackMountHeight'))
+        stack_caption=(f'Stack support (automatic; actual {self._length(stack_reference_z(p)-plate_levels(p)["stack_deck_z"], ".2f")})' if p.StackPressNuts else label('StackMountHeight'))
         if self.field_labels['StackMountHeight'].text()!=stack_caption:self.field_labels['StackMountHeight'].setText(stack_caption)
         self._mark_control_enabled("StackMountHeight",not p.StackPressNuts)
         ratio = self.controls["LengthToWidth"]
@@ -2669,10 +2716,10 @@ class FrameDialog(QtWidgets.QDialog):
         mid_rect=mid_plate_path(p).boundingRect() if three_plate(p) else None
         if getattr(self.preview,'_startup_callback',None) is not None:
             self._startup_times['plate bounds']=perf_counter()-bounds_started
-        self.plate_info.setText(f'Actual bottom bounds (rear → front Y): {bottom_rect.top():g} → {bottom_rect.bottom():g} mm. '+
-                               (f'Body rear Y = {bottom_body_bounds(p)[0]:g} mm (stack − reach). Rear tabs follow the arms.' if three_plate(p) else 'Custom reaches cap the outline.'))
-        self.mid_plate_info.setText((f'Actual mid bounds (rear → front Y): {mid_rect.top():g} → {mid_rect.bottom():g} mm. Front tabs follow the arms.' if mid_rect else 'The mid plate is used only in three-plate designs. Choose Plate design on Frame > Layout.'))
-        self.top_plate_info.setText(f'Actual top bounds (rear → front Y): {top_bounds(p)[0]:g} → {top_bounds(p)[1]:g} mm. Custom reaches cap the outline.')
+        self.plate_info.setText(f'Actual bottom bounds (rear → front Y): {self._number(bottom_rect.top())} → {self._length(bottom_rect.bottom())}. '+
+                               (f'Body rear Y = {self._length(bottom_body_bounds(p)[0])} (stack − reach). Rear tabs follow the arms.' if three_plate(p) else 'Custom reaches cap the outline.'))
+        self.mid_plate_info.setText((f'Actual mid bounds (rear → front Y): {self._number(mid_rect.top())} → {self._length(mid_rect.bottom())}. Front tabs follow the arms.' if mid_rect else 'The mid plate is used only in three-plate designs. Choose Plate design on Frame > Layout.'))
+        self.top_plate_info.setText(f'Actual top bounds (rear → front Y): {self._number(top_bounds(p)[0])} → {self._length(top_bounds(p)[1])}. Custom reaches cap the outline.')
         self._mark_control_enabled('TwoPlateArmPosition',not three_plate(p))
         self._mark_control_enabled('ArmBracesEnabled',not three_plate(p))
         self._mark_control_enabled('ArmBraceThickness',upper_clamp_active(p))
@@ -2689,13 +2736,13 @@ class FrameDialog(QtWidgets.QDialog):
         key_note=''
         if fitted_roots(p) and keystone_active(p):
             try:
-                key_note=f' Compact key: {p.KeystoneWidth:g} × {p.KeystoneLength:g} mm, centre Y {compact_key_centre(arm_layouts(p))[1]:g} mm.'
+                key_note=f' Compact key: {self._number(p.KeystoneWidth)} × {self._length(p.KeystoneLength)}, centre Y {self._length(compact_key_centre(arm_layouts(p))[1])}.'
             except ValueError:
                 key_note=' Adjust the root centres to locate the compact key.'
         self.root_fit_info.setText(
-            f'Root width {root_width(p):g} mm; beam width {p.ArmWidth:g} mm. '+
+            f'Root width {self._length(root_width(p))}; beam width {self._length(p.ArmWidth)}. '+
             ('Custom bolts use frame X/Y, relative to the front-right root: +X right, +Y front. Mirrored on left/rear arms. Inner/outer shared mounts follow bolts 1/2. ' if p.RootBoltLayout=='Custom coordinates' else '')+(
-            f'Fitted root joints: {p.ArmJointClearance:g} mm total arm gap. Move the root centres inward and extend the tails until the joints meet. Dashed lines show the joints beneath the plates.'+
+            f'Fitted root joints: {self._length(p.ArmJointClearance)} total arm gap. Move the root centres inward and extend the tails until the joints meet. Dashed lines show the joints beneath the plates.'+
             key_note
             if fitted_roots(p) else 'Independent roots retain their rounded tails and need space between the arms. Select Fitted miters to let the roots meet along trimmed joint lines.'))
         self._mark_control_enabled('ClampCentreWidth',arm_braces(p))
@@ -2872,9 +2919,9 @@ class FrameDialog(QtWidgets.QDialog):
                             ('VTX25HoleDiameter',p.VTXPattern!='20 x 20 mm')):
             self._mark_control_enabled(name,p.FPVEnabled and active and not o4)
         self.fpv_info.setText(
-            f'{"M3 heat-set insert bosses attach the TPU cage to both plates" if tpu_cage else "Side plates use captured tabs"}. Cage gap {camera_cage_height(p):g} mm; '
-            f'camera datum Y {camera_position_y(p):g} mm; height {camera_pivot_height(p):g} mm above bottom. '
-            f'Lower contact {camera_attachment_lengths(p)[0]:g} mm; upper contact {camera_attachment_lengths(p)[1]:g} mm. '
+            f'{"M3 heat-set insert bosses attach the TPU cage to both plates" if tpu_cage else "Side plates use captured tabs"}. Cage gap {self._length(camera_cage_height(p))}; '
+            f'camera datum Y {self._length(camera_position_y(p))}; height {self._length(camera_pivot_height(p))} above bottom. '
+            f'Lower contact {self._length(camera_attachment_lengths(p)[0])}; upper contact {self._length(camera_attachment_lengths(p)[1])}. '
             + ('Single-screw cameras have one pivot per side and rotate about that M2 location. '
                if p.CameraSideBoltSpacing<=0 else
                'Two M2 positions per side: Fixed makes two round holes; Variable makes two arc slots or one round pivot plus an arc. ') +
@@ -2901,27 +2948,27 @@ class FrameDialog(QtWidgets.QDialog):
         pair_notes = []
         for pair in standoff_pairs(p):
             stand = next(s for s in layouts if s["position"] == pair["position"])
-            pair_notes.append(f"{pair['position']} (Y {pair['y']:.2f}, span {pair['width']:.2f}): 2 × {stand['length']:g} mm, {stand['mount'].lower()} → top")
+            pair_notes.append(f"{pair['position']} (Y {self._length(pair['y'])}, span {self._length(pair['width'])}): 2 × {self._length(stand['length'])}, {stand['mount'].lower()} → top")
             if stand['shared_arm']:
-                pair_notes.append(f"  Shares {stand['shared_arm']['hole']} arm holes; clamp grip {stand['grip_length']:g} mm.")
+                pair_notes.append(f"  Shares {stand['shared_arm']['hole']} arm holes; clamp grip {self._length(stand['grip_length'])}.")
         self._set_label_if_changed(self.standoff_info,mounting + "\n\n" + "\n".join(pair_notes))
-        self._set_label_if_changed(self.note,"All dimensions are mm. " + (
+        self._set_label_if_changed(self.note,("Editable lengths are in inches; hardware standards, validation and exports use millimetres. " if self._inches else "All dimensions are mm. ") + (
             '3 plates: bottom → arms / optional keystone → mid → top. Shared arm mounts use screws through the sandwich into the standoffs.'
             if three_plate(p) else '2 plates: arms '+('above' if arms_above_bottom(p) else 'below')+
             ' the bottom'+((' with one upper clamp / FC deck.' if upper_clamp_active(p) else ' with one lower clamp; FC stack on the bottom plate.') if arm_braces(p) else '.')+
             ' Standoff lengths follow their actual mounting surfaces and keep the top level.'))
         if underside_clamp_active(p):
-            self._set_label_if_changed(self.note,self.note.text()+f' A {p.UndersideClampThickness:g} mm lower clamp captures the arms and optional key. Eight arm bolts secure it; stack access is {p.StackAccessDiameter:g} mm from below.')
+            self._set_label_if_changed(self.note,self.note.text()+f' A {self._length(p.UndersideClampThickness)} lower clamp captures the arms and optional key. Eight arm bolts secure it; stack access is {self._length(p.StackAccessDiameter)} from below.')
         if p.FlexRearAntenna:
             from .antenna_layout import antenna_layout
             try:
                 antenna=antenna_layout(p)
-                self._set_label_if_changed(self.note,self.note.text()+f" Antenna grip: {antenna['height']:.2f} mm used / {antenna['available']:.2f} mm available. Tilt {p.FlexAntennaTilt:g} degrees; dual yaw 30 degrees each.")
+                self._set_label_if_changed(self.note,self.note.text()+f" Antenna grip: {self._length(antenna['height'], '.2f')} used / {self._length(antenna['available'], '.2f')} available. Tilt {p.FlexAntennaTilt:g} degrees; dual yaw 30 degrees each.")
             except (ValueError,IndexError):pass
         if p.FlexELRSEnabled:
             from .elrs_layout import elrs_seat
             try:
-                seat=elrs_seat(p);self._set_label_if_changed(self.note,self.note.text()+f" ELRS grip: {seat['height']:.2f} mm / {seat['available']:.2f} mm available below the guards.")
+                seat=elrs_seat(p);self._set_label_if_changed(self.note,self.note.text()+f" ELRS grip: {self._length(seat['height'], '.2f')} / {self._length(seat['available'], '.2f')} available below the guards.")
             except (ValueError,IndexError):pass
         validation_started=perf_counter()
         errors, warnings = validate(p)
@@ -2955,7 +3002,7 @@ class FrameDialog(QtWidgets.QDialog):
             try:count=sum(checked and v['enabled'] for _,v,checked in pocket_choices(p))
             except ValueError:count=0
             self.pocket_picker.setText(f'Choose pockets… ({count} selected)')
-            self.field_labels['LiPoPadThickness'].setText(f'Total pad thickness ({pad_projection(p):g} mm above carbon)')
+            self.field_labels['LiPoPadThickness'].setText(f'Total pad thickness ({self._length(pad_projection(p))} above carbon)')
         else:
             self.pocket_picker.setText('Choose pockets…')
             self.field_labels['LiPoPadThickness'].setText(label('LiPoPadThickness'))
@@ -2992,22 +3039,22 @@ class FrameDialog(QtWidgets.QDialog):
         gap = prop_gap(p)
         motors=motor_centres(p)
         actual_diagonal=math.dist(motors[0],motors[2])
-        self._set_label_if_changed(self.summary,f"{p.PlateDesign}  •  {p.Layout}  •  {actual_diagonal:.1f} mm diagonal\n"
-                             f"{p.PropDiameter / 25.4:.2f}-inch props  •  minimum prop gap {gap:.1f} mm\n"
-                             f"{2 * standoff_pair_count(p)} standoffs ({standoff_pair_count(p)} pairs): rear {heights['Rear']:g} mm / front {heights['Front']:g} mm"
-                             + (f"\nFPV {p.VideoSystem} • camera {p.CameraWidth:g} mm • VTX {p.VTXPattern}" if p.FPVEnabled else '\nNon-FPV frame'))
+        self._set_label_if_changed(self.summary,f"{p.PlateDesign}  •  {p.Layout}  •  {self._length(actual_diagonal, '.1f')} diagonal\n"
+                             f"{p.PropDiameter / 25.4:.2f}-inch props  •  minimum prop gap {self._length(gap, '.1f')}\n"
+                             f"{2 * standoff_pair_count(p)} standoffs ({standoff_pair_count(p)} pairs): rear {self._length(heights['Rear'])} / front {self._length(heights['Front'])}"
+                             + (f"\nFPV {p.VideoSystem} • camera {self._length(p.CameraWidth)} • VTX {p.VTXPattern}" if p.FPVEnabled else '\nNon-FPV frame'))
         if p.Layout=='Deadcat':
             arms=arm_layouts(p)
-            self._set_label_if_changed(self.summary,self.summary.text()+f"\nFront arms {arms[0]['length']:.1f} mm • rear arms {arms[2]['length']:.1f} mm • front +Y")
+            self._set_label_if_changed(self.summary,self.summary.text()+f"\nFront arms {self._length(arms[0]['length'], '.1f')} • rear arms {self._length(arms[2]['length'], '.1f')} • front +Y")
             if p.RearArmExtension:
-                self._set_label_if_changed(self.summary,self.summary.text()+f'\nRear extension +{p.RearArmExtension:g} mm per arm • base diagonal {p.Wheelbase:g} mm')
+                self._set_label_if_changed(self.summary,self.summary.text()+f'\nRear extension +{self._length(p.RearArmExtension)} per arm • base diagonal {self._length(p.Wheelbase)}')
         carrier_name={'MidPlate':'mid plate','ArmClampPlate':'combined clamp','BottomPlate':'bottom plate'}[stack_mounting_role(p)]
-        self._set_label_if_changed(self.summary,self.summary.text()+f"\nStack on {carrier_name} • bottom holes {bottom_stack_hole_diameter(p):g} mm • strap openings "+(p.StrapOpeningStyle if p.StrapSlotsEnabled else 'off'))
+        self._set_label_if_changed(self.summary,self.summary.text()+f"\nStack on {carrier_name} • bottom holes {self._length(bottom_stack_hole_diameter(p))} • strap openings "+(p.StrapOpeningStyle if p.StrapSlotsEnabled else 'off'))
         if p.DetailedStackReference:
             from .reference_options import stack_usb_centre
             ux,uy,uz=stack_usb_centre(p)
             guard_z=uz-plate_levels(p)['deck_z']
-            self._set_label_if_changed(self.summary,self.summary.text()+f"\nFC USB: {p.StackUSBFace} • guard centre Y offset {p.StackUSBOffsetY:g} mm / Z {guard_z:.2f} mm (allow cable clearance)")
+            self._set_label_if_changed(self.summary,self.summary.text()+f"\nFC USB: {p.StackUSBFace} • guard centre Y offset {self._length(p.StackUSBOffsetY)} / Z {self._length(guard_z, '.2f')} (allow cable clearance)")
         self._set_summary_state(bool(errors))
         self._set_plain_text_if_changed(self.messages,"\n".join(["FIX: " + text for text in errors] + ["CHECK: " + text for text in warnings])
                                     or "Layout checks passed. Edit a dimension to preview changes, then create the frame.")

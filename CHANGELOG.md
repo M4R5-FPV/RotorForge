@@ -1,3 +1,6 @@
+## v1.1.2 — Measurement units
+- Add a persistent Millimetres / Inches display preference under Frame > Layout. Editable lengths, airflow dimensions and dimensional summaries switch units while preserving the internal metric geometry, saved settings and manufacturing exports.
+
 ## v1.1.1 — Side-entry antenna zip tie recess
 - Add an optional circumferential zip tie recess for MMCX and u.FL side-entry holders, with adjustable width, depth and axial position. Preserve existing geometry when disabled and validate remaining holder wall and end margins.
 
