@@ -341,44 +341,15 @@ def _bosses_and_openings(p,mount):
     return bosses,pockets
 
 def _bounded_bridge_curve(points):
-    """A single smooth edge, constrained to its sampled design envelope.
+    """Use X-parameterized, shape-preserving spans at the cheek joins.
 
-    Segmented polylines eliminate spline overshoot but leave many visible OCC
-    edges. A cubic spline is suitable only when it stays inside its samples'
-    bounded envelope; otherwise use one smooth approximation with controlled
-    fit rather than hundreds of line segments.
+    Unlike chord-length interpolation this cannot turn back in X or ring
+    past a locally bounded nose/rear sample.
     """
-    if len(points) < 3:
-        return Part.makePolygon(points)
-    curve = Part.BSplineCurve()
-    curve.interpolate(points)
-    edge = curve.toShape()
-    ys=[v.y for v in points]
-    allowance=.08
-    if (edge.BoundBox.YMin < min(ys)-allowance or
-            edge.BoundBox.YMax > max(ys)+allowance):
-        # Approximating smooths noisy perimeter discretization while avoiding
-        # interpolant ringing around a locally clipped contact.
-        try:
-            approx=Part.BSplineCurve()
-            approx.approximate(Points=points, DegMax=3, Tolerance=.045)
-            alternate=approx.toShape()
-            if (alternate.BoundBox.YMin >= min(ys)-allowance and
-                    alternate.BoundBox.YMax <= max(ys)+allowance):
-                return alternate
-        except Exception:
-            pass
-        # A straight polyline is an exceptional safety fallback, not the
-        # default bridge geometry. Its occurrence is reported for diagnosis.
-        try:
-            App.Console.PrintWarning('[RotorForge TPU cage] bridge curve exceeded bounded envelope; using polygon fallback\n')
-        except Exception:
-            pass
-        return Part.makePolygon(points)
-    return edge
+    return _x_bounded_front_curve(points)
 
 
-def _lower_bridge(p, mounts, bottom_front, top_front):
+def _lower_bridge(p, mounts, bottom_front, top_front, cheeks):
     """An integrated, plate-traced lower bridge with no exposed side tongues.
 
     Only the central opening needs a bridge. Extending the bridge across the
@@ -418,40 +389,42 @@ def _lower_bridge(p, mounts, bottom_front, top_front):
         t=max(0.,min(1.,v))
         return t*t*(3.-2.*t)
 
-    def side_front_at(x,z):
-        t=max(0.,min(1.,(z-z0)/(z1-z0)))
-        # The two-section structural wall has a linear front transition
-        # across height for every isolation mode (no soft-only ease bands).
-        return (1.-t)*bottom_front(x)+t*top_front(x)
-
     # The two side cheeks have straight rear termination planes. At the
     # embedded bridge ends, the bridge must stop inside those planes; a
     # bridge-end setback cannot become an exposed horizontal tongue.
-    def cheek_rear(mount):
+    def cheek_rear(mount,t):
         xc=sum(mount['plate_x'])*.5
-        return bottom_front(xc)-float(p.CameraTPUBottomRearReach)
-    left_rear, right_rear = cheek_rear(left), cheek_rear(right)
+        return ((1.-t)*(bottom_front(xc)-float(p.CameraTPUBottomRearReach))
+                +t*(top_front(xc)-float(p.CameraTPUTopRearReach)))
 
     def perimeter(z):
-        upper=z>z0+1.e-7
         rear=[];front=[]
-        # The raised top edge is the bottom-plate outline except in the
-        # controlled blending strips next to each cheek. Use ONE smoothly
-        # tapered correction per side, not a pointwise min() cut: min() used
-        # to form sharp spikes where its active branch switched.
-        def edge_clearance(x):
-            return max(0.,bottom_front(x)-side_front_at(x,z)+.06)
-        left_delta=right_delta=0.
-        if upper:
-            left_delta=max(edge_clearance(x0+(inner_left-x0)*j/4.) for j in range(5))
-            right_delta=max(edge_clearance(inner_right+(x1-inner_right)*j/4.) for j in range(5))
-        for i in range(49):
-            x=x0+(x1-x0)*i/48.
-            nose=bottom_front(x)
-            if upper:
-                wl=smoothstep((inner_left+transition-x)/transition)
-                wr=smoothstep((x-inner_right+transition)/transition)
-                nose -= max(left_delta*wl,right_delta*wr)
+        # Carry the bottom plate's central recess along the same ruled
+        # slope as the cheeks. Interpolate the cheek displacement across
+        # the opening, rather than copying the unrelated top plate's centre
+        # contour or leaving the bridge centre vertical.
+        t=(z-z0)/(z1-z0)
+        left_rear,right_rear=cheek_rear(left,t),cheek_rear(right,t)
+        dl=top_front(inner_left)-bottom_front(inner_left)
+        dr=top_front(inner_right)-bottom_front(inner_right)
+        # Include the exact junctions rather than straddling them with a
+        # uniform sample interval. The short embedded spans stay bounded.
+        stations = sorted(set([x0, inner_left, inner_right, x1] +
+                              [x0+(x1-x0)*i/48. for i in range(49)]))
+        stations = [x for i,x in enumerate(stations)
+                    if i == 0 or x-stations[i-1] > 1.e-7]
+        for x in stations:
+            if x <= inner_left or x >= inner_right:
+                displacement=top_front(x)-bottom_front(x)
+            else:
+                u=(x-inner_left)/(inner_right-inner_left)
+                displacement=(1.-u)*dl+u*dr
+            nose=bottom_front(x)+t*displacement
+            # Recess both contact profiles at the buried ends, not just
+            # the upper one. Keep the centre contour unchanged.
+            wl=smoothstep((inner_left+transition-x)/transition)
+            wr=smoothstep((x-inner_right+transition)/transition)
+            nose-=.12*max(wl,wr)
 
             # Blend the rear termination *toward* a point fully inside the
             # side wall at each end. This preserves the requested center
@@ -485,7 +458,26 @@ def _lower_bridge(p, mounts, bottom_front, top_front):
     shape=Part.makeLoft([bottom,top],True,True)
     if shape.isNull() or not shape.isValid() or len(shape.Solids)!=1:
         raise ValueError('The lower TPU cage bridge could not form one valid solid.')
-    return shape
+    # The central opening is unrestricted, but any bridge material inside
+    # the lateral cheek bands must lie within the actual generated cheeks.
+    # This removes small exposed fins even when the independently lofted
+    # spline surfaces differ between their sampled contact sections.
+    bb=shape.BoundBox
+    margin=2.
+    eps=1.e-4
+    opening=Part.makeBox(inner_right-inner_left+2*eps,
+                         bb.YLength+2*margin, bb.ZLength+2*margin,
+                         App.Vector(inner_left-eps,bb.YMin-margin,bb.ZMin-margin))
+    envelope=opening.multiFuse(list(cheeks)).removeSplitter()
+    if envelope.isNull() or not envelope.isValid() or len(envelope.Solids)!=1:
+        raise ValueError('TPU bridge junction envelope could not be formed.')
+    trimmed=shape.common(envelope).removeSplitter()
+    if trimmed.isNull() or not trimmed.isValid() or len(trimmed.Solids)!=1:
+        raise ValueError('TPU bridge junction trimming did not produce one valid solid.')
+    for cheek in cheeks:
+        if trimmed.common(cheek).Volume <= 1.e-5:
+            raise ValueError('TPU bridge junction lost structural overlap.')
+    return trimmed
 
 
 def tpu_insert_pocket_depths(p,wall_thickness):
@@ -667,7 +659,7 @@ def make_tpu_cage(p,role,inputs):
         # The same continuous wall is used for all TPU camera attachment modes.
         sides.append(side)
         pockets.extend((mount["role"], hole) for hole in holes)
-    sides.append(_lower_bridge(p,mounts,bottom_front,top_front))
+    sides.append(_lower_bridge(p,mounts,bottom_front,top_front,tuple(sides)))
     # Preserve the independent original solids for collision cross-validation.
     # A union followed by several OCC cuts/refines can occasionally report a
     # nonsensical common volume even though its three constituent solids never

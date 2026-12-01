@@ -1,3 +1,9 @@
+## v1.1.4 — TPU cage bridge junctions
+- Constrain the tapered lower bridge to the actual side-wall solids at both junctions and use shape-preserving perimeter curves to eliminate exposed slivers. Retain the central recess and existing cage settings.
+
+## v1.1.3 — TPU cage lower bridge contour
+- Taper the full lower connecting bridge along the cage side-wall slope while retaining the bottom plate contact and central recess. Follow the side-wall rear termination at both bridge heights.
+
 ## v1.1.2 — Measurement units
 - Add a persistent Millimetres / Inches display preference under Frame > Layout. Editable lengths, airflow dimensions and dimensional summaries switch units while preserving the internal metric geometry, saved settings and manufacturing exports.
 
