@@ -1,3 +1,22 @@
+## v1.2.0 — Whoop Editor and modular frame workflow
+
+### Whoop / Cinewhoop design
+- Add an independent parametric editor for printed 65 mm to 3.5 inch frames with adjustable motor spacing, guard profiles, integrated rims, recessed motor platforms and three- or four-hole motor mounts.
+- Provide editable structural connections, curved and tapered supports, optional ribbing and reinforcement, AIO mounting geometry, and integrated or separate battery holders using shared AIO fasteners.
+- Provide sculpted and open structural camera canopies with four-point AIO attachment, adjustable camera position and tilt, side-screw retention and reinforced open-cage supports. Longitudinal camera adjustment retains the canopy outer profile.
+- Provide style-specific optional rear VTX antenna mounts: a rear-shell hole following camera tilt on the sculpted canopy; an adjustable sleeve on a dedicated rear crossbar with forward-facing entry and optional zip-tie recess on the open cage.
+- Include selectable analog and digital camera profiles, AIO profiles and combinations, and simple or detailed hardware references for motors, propellers, AIO, camera, battery, antenna and fasteners.
+- Group references by physical component with independent visibility and collective motor and motor-screw controls.
+- Share modular appearance palettes with the Whoop Editor for printed parts, motor bells, propellers (including transparent finishes), and detailed VTX antenna tips; retain existing project defaults.
+- Include a dedicated virtual FPV camera view for checking solid obstructions and propeller sweep, with adjustable optical settings.
+- Calculate printed solid mass, dry weight and all-up weight with editable component weights, automatic quantities and material density.
+- Provide white-background 2D views, metric/inch controls, setting-specific tooltips and on-demand exact geometry validation. Reuse unchanged geometry and calculations to reduce editor and preview latency.
+- Save editable Whoop projects and JSON settings independently of modular designs. Export printable frame, canopy and separate battery holder as STEP and/or STL without hardware references.
+- Enable Render Studio for Whoop assemblies, including FreeCAD Quick Render and Blender Studio Render, using visible components and their individual face colours.
+
+### Documentation
+- Update the text-only help manual with dedicated Modular Frame Editor and Whoop Editor sections, linked contents and bookmarks. Preserve the existing cover.
+
 ## v1.1.4 — TPU cage bridge junctions
 - Constrain the tapered lower bridge to the actual side-wall solids at both junctions and use shape-preserving perimeter curves to eliminate exposed slivers. Retain the central recess and existing cage settings.
 

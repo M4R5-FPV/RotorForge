@@ -11,8 +11,8 @@ class RotorForgeWorkbench(Gui.Workbench):
 
     def Initialize(self):
         initialize_coin()
-        from .gui import register_commands
-        commands = register_commands()
+        from .whoop.commands import register
+        commands = register()
         self.appendToolbar("RotorForge", commands)
         self.appendMenu("RotorForge", commands)
 

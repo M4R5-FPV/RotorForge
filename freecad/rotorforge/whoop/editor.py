@@ -1,0 +1,785 @@
+"""Independent Qt editor; metric storage, fast 2D preview, exact build on demand."""
+import math
+from pathlib import Path
+import FreeCAD as App
+import FreeCADGui as Gui
+try:
+    from PySide import QtCore,QtGui,QtWidgets
+except ImportError:
+    try:from PySide2 import QtCore,QtGui,QtWidgets
+    except ImportError:from PySide6 import QtCore,QtGui,QtWidgets
+from ..display_units import LengthDisplaySpinBox,preferred_inches,save_preference,length
+from ..paths import icon_path
+from . import parameters as model
+from . import document as doc
+from .geometry import FrameCache
+from . import fpv_profiles as fpv
+from .mass_properties import printed_mass_properties, equipped_mass_properties, printed_component_masses
+from .tooltips import FIELD_TIPS, LINK_TIPS, ACTION_TIPS, set_field_tip
+from . import finishes
+
+# field, label, min/max/step or enum values. Dimensions use internal millimetres.
+PAGES=[('Layout','category-frame.svg',[
+ ('front_spacing','Front motor spacing',20,200,.5),('rear_spacing','Rear motor spacing',20,200,.5),('length','Front / rear row spacing',20,200,.5),('front_shift','Front row X offset',-60,60,.5),('rear_shift','Rear row X offset',-60,60,.5),('prop','Propeller diameter',25,88.9,.1),('prop_z','Design propeller plane Z',.5,50,.1),('structure_profile','Structural profile',model.PROFILES),('smooth_struts','Smooth curved strut surfaces',True)]),
+ ('Guards','toolbar-new-whoop.svg',[
+ ('clearance','Radial propeller clearance',.2,5,.1),('wall','Guard wall thickness',.3,5,.1),('guard_height','Guard height',2,45,.5),('guard_z','Guard base datum Z',-20,0,.1),('guard_lift','Guard lift (optional)',0,20,.1),('inlet_flare','Upper opening radial flare',-3,8,.1),('outlet_flare','Lower opening radial flare',-3,8,.1),('rim_extra','Extra rim thickness',0,4,.1),('rim_height','Reinforced rim height',0,10,.1),('aio_guard_relief','Local AIO guard clearance relief',True)]),
+ ('Motors','category-arms.svg',[
+ ('motor_mount','Mounting hole arrangement',('3-hole','4-hole','No holes')),('motor_pad_shape','Motor pad shape',model.PAD_SHAPES),('motor_pad_d','Motor pad bounding diameter',3,45,.1),('motor_pad_h','Motor pad thickness',.4,10,.1),('motor_pad_z','Motor platform base Z (negative = lower)',-40,20,.1),('motor_pattern','Bolt-circle diameter / square pitch',1,30,.1),('motor_hole','Screw hole diameter',.5,5,.1),('motor_hole_layout','Hole pattern orientation',('Mirrored','Global')),('motor_rotation','Motor orientation trim (°)',-180,180,1),('motor_bore','Central motor clearance bore',0,20,.1),('motor_tabs','Motor alignment tabs',True),('motor_base_d','Stationary motor base diameter',1,40,.1),('motor_tab_gap','Motor tab radial clearance',0,3,.05),('motor_tab_wall','Motor tab thickness',.2,5,.1),('motor_tab_h','Motor tab height',.1,5,.1),('motor_tab_angle','Motor tab arc (°)',1,90,1),('motor_screw_protection','Motor screw protection',True),('motor_head_d','Motor screw head clearance diameter',.5,10,.1),('motor_foot_wall','Screw protection wall',.2,5,.1),('motor_foot_h','Screw protection depth',.1,5,.1),('support_count','Supports per motor',1,8,1),('support_layout','Support orientation',('Mirrored inward','Global')),('support_rotation','Support arrangement rotation (°)',-180,180,1),('support_taper','Taper motor supports',True),('support_width','Support width',.3,10,.1),('support_tip_width','Support width at guard',.3,10,.1),('support_h','Support thickness',.3,12,.1),('support_end_h','Support height at guard',.3,12,.1),('support_attach_z','Support joint Z / underside overlap',0,30,.1),('support_sweep','Support sweep / curvature',-30,30,.5),('support_junctions','Widen motor support junctions',True),('support_ribs','Add motor support reinforcement ribs',True),('rib_width','Reinforcement rib width',0,6,.1),('rib_h','Reinforcement rib height',0,8,.1)]),
+ ('Structure','category-structure.svg',[
+ ('bridge_width','Default structural link width',.3,12,.1),('bridge_h','Default structural link height',.3,12,.1),('bridge_attach_z','Link joint Z / underside overlap',0,30,.1),('vertical_curve','Vertical curvature (0–1)',0,1,.05),('junction_extra','Extra junction width',0,5,.1),('junction_length','Junction blend length',0,20,.1)]+[(k,label,True) for k,label in model.INFILL_FIELDS]+[('fill_h','Panel thickness',.2,12,.1),('fill_z','Panel base Z',-20,30,.1)]),
+ ('Electronics','category-hardware.svg',[
+ ('aio_profile','AIO reference profile',tuple(fpv.AIOS)),('aio_pitch_x','Mounting pitch X',5,50,.1),('aio_pitch_y','Mounting pitch Y',5,50,.1),('aio_rotation','Board rotation (°)',-180,180,1),('aio_x','Board X offset',-45,45,.5),('aio_y','Board Y offset',-45,45,.5),('aio_w','Board envelope width',5,65,.1),('aio_l','Board envelope length',5,65,.1),('aio_h','Board envelope height',.5,20,.1),('post_d','Mounting post diameter',1,12,.1),('post_h','Mounting post height',.5,30,.1),('post_hole','Shared mounting through-hole diameter',.5,5,.1)]),
+ ('Battery','category-battery.svg',[
+ ('battery_enabled','Battery holder',True),('battery_mount','Holder construction',model.BATTERY_MOUNTS),('battery_auto_route','Route low braces around battery',True),('battery_w','Battery width',3,65,.1),('battery_l','Battery length',8,160,.5),('battery_h','Battery height',1,50,.1),('battery_clearance','Fit clearance per side',0,3,.05),('battery_wall','Holder wall thickness',.3,5,.1),('battery_band','Band width',.5,20,.1),('battery_spacing','Band centre spacing',1,100,.5),('battery_y','Longitudinal battery offset',-50,50,.5),('battery_mount_width','AIO mounting tab diameter',2,12,.1),('battery_tab_h','Mounting web thickness',.5,5,.1),('battery_head_gap','Screw head clearance below web',0,8,.1),('battery_tool_d','Screwdriver access diameter',.8,10,.1)]),
+ ('Finishing','category-finishing.svg',[
+ ('material','Print material',tuple(model.MATERIALS)),('density','Material density (g/cm³)',.5,2.5,.01),('nozzle','Nozzle diameter',.1,1.2,.05),('extrusion','Extrusion width',.1,1.5,.05),('target_mass','Target total printed mass (g)',.5,150,.5),('colour','Frame colour',tuple(doc.COLOURS)),('holder_colour','Separate battery holder colour',model.HOLDER_CHOICES),('motor_colour','Motor bell colour',model.MOTOR_CHOICES),('prop_colour','Propeller colour',model.PROP_CHOICES),('antenna_tip_colour','VTX antenna tip finish',model.ANTENNA_CHOICES),('references','Show component references',True)])]
+# Subsections are created from the existing independent field definitions.
+PAGES.insert(-1,('FPV','category-fpv.svg',[
+ ('canopy_style','Canopy style',model.CANOPY_STYLES),('camera_profile','Camera reference profile',tuple(fpv.CAMERAS)),('camera_w','Camera body width',5,50,.1),('camera_h','Camera body height',5,50,.1),('camera_d','Camera body depth',1,50,.1),('camera_lens_d','Lens barrel diameter',2,45,.1),('camera_lens_l','Lens barrel projection',1,30,.1),('camera_tilt','Camera tilt (°)',0,65,1),('camera_x','Camera X offset',-45,45,.5),('camera_y','Camera Y offset',-45,45,.5),('camera_z','Camera centre above board',.5,50,.1),('camera_side_hole','Camera side screw clearance diameter',.8,4,.1),('camera_side_y','Side screw offset along lens axis',-25,25,.1),('camera_side_z','Side screw vertical offset',-25,25,.1),('canopy_gap','Integrated mounting spacer height',.1,10,.1),('canopy_wall','Canopy wall thickness',.3,5,.1),('canopy_rail','Lower structural rail width',.8,8,.1),('canopy_strip_h','Minimum shell thickness',.35,5,.05),('canopy_vent_scale','Truss opening scale (0–1)',0,1,.05),('canopy_roof','Crown / roof',('Automatic','Open','Closed')),('canopy_clamp','Split lens collar with through-bolt',True),('canopy_clamp_hole','Lens clamp bolt clearance',.8,4,.1),('canopy_clamp_slot','Lens clamp slot',.3,2,.05),('canopy_tab_d','Mounting tab diameter',1,15,.1),('canopy_tab_h','Mounting tab thickness',.4,8,.1),('canopy_fit','Camera / lens fit clearance',0,2,.05),('canopy_ring_l','Minimum lens collar length',.4,15,.1),('canopy_hood_extra','Crown height allowance',0,20,.1),('canopy_hood_l','Minimum shell depth',.5,40,.1),('canopy_colour','Canopy colour',tuple(doc.COLOURS)),('canopy_antenna','Rear VTX antenna mount',False),('canopy_antenna_bore','Antenna bore diameter',1,5,.1),('canopy_antenna_wall','Tube wall thickness',.5,2,.1),('canopy_antenna_length','Tube length',3,12,.1),('canopy_antenna_angle','Rearward angle from vertical (°)',0,60,1),('canopy_antenna_position','Rear hole height (%)',70,94,1),('canopy_antenna_side_entry','Front entry (snap-in slot)',True),('canopy_antenna_slot','Entry width / bore (0.4–1)',.4,1,.05),('canopy_antenna_zip_tie','Zip-tie retaining recess',True),('canopy_antenna_zip_width','Zip-tie recess width',1,4,.1),('canopy_antenna_zip_depth','Zip-tie recess depth',.2,1,.1)]))
+PAGES[-1][2].extend([(k,label,True) for k,label in model.REFERENCE_FIELDS]+[('detail_fasteners','Detailed shared AIO and motor fasteners',True),('motor_ref_d','Motor bell diameter (0 = mounting pattern)',0,60,.1),('motor_shaft_d','Motor shaft diameter (0 = automatic)',0,10,.1),('motor_bell_h','Motor bell height (0 = automatic)',0,30,.1),('motor_neck_h','Exposed motor neck height (0 = automatic)',0,30,.1),('motor_ref_foot_h','Motor mounting foot height (0 = automatic)',0,30,.1),('motor_total_h','Foot underside to bell top (0 = automatic)',0,90,.1),('motor_shaft_h','Shaft height above bell top (0 = automatic)',0,60,.1),('prop_direction','Propeller rotation',model.PROP_DIRECTIONS),('aio_motor_connection','AIO motor connections',model.AIO_CONNECTIONS),('prop_blades','Propeller blade count',2,5,1),('prop_hub_h','Propeller hub height',.1,12,.1),('battery_cells','Battery cell count',1,8,1)])
+PAGES[-1][2].extend([
+ ('mass_motor','Motor weight (each)',0,500,.05),('mass_prop','Propeller weight (each)',0,500,.01),
+ ('mass_aio','AIO weight (including integrated electronics)',0,500,.1),
+ ('mass_camera','Camera weight',0,500,.05),('mass_vtx','Separate VTX weight (0 if integrated)',0,500,.05),
+ ('mass_battery','Battery weight',0,500,.1),('mass_motor_screw','Motor screw weight (each)',0,500,.01),
+ ('mass_aio_fastener','AIO screw / nut / grommet set (each)',0,500,.01),
+ ('mass_camera_screw','Camera screw weight (each)',0,500,.01),
+ ('mass_other','Other equipment / wiring / antenna',0,500,.05)])
+GROUPS={
+ 'Layout':[('Motor layout', 'category-frame.svg',('front_spacing','rear_spacing','length','front_shift','rear_shift','prop','prop_z')),('Construction','category-arms.svg',('structure_profile','smooth_struts'))],
+ 'Guards':[('Dimensions','toolbar-new-whoop.svg',('clearance','wall','guard_height','guard_z','guard_lift')),('Profile and clearance','category-arms.svg',('inlet_flare','outlet_flare','rim_extra','rim_height','aio_guard_relief'))],
+ 'Motors':[('Motor mounting','category-arms.svg',('motor_mount','motor_pad_shape','motor_pad_d','motor_pad_h','motor_pad_z','motor_pattern','motor_hole','motor_hole_layout','motor_rotation','motor_bore')),('Supports','category-frame.svg',('support_count','support_layout','support_rotation','support_taper','support_width','support_tip_width','support_h','support_end_h','support_attach_z','support_sweep')),('Reinforcement','category-tpu.svg',('support_junctions','support_ribs','rib_width','rib_h')),('Motor protection','category-hardware.svg',('motor_tabs','motor_base_d','motor_tab_gap','motor_tab_wall','motor_tab_h','motor_tab_angle','motor_screw_protection','motor_head_d','motor_foot_wall','motor_foot_h'))],
+ 'Structure':[('Link defaults','category-arms.svg',('bridge_width','bridge_h','bridge_attach_z','vertical_curve','junction_extra','junction_length')),('Connections','category-frame.svg',()),('Gap reinforcement','category-tpu.svg',tuple(k for k,_ in model.INFILL_FIELDS)+('fill_h','fill_z'))],
+ 'Electronics':[('AIO board','category-hardware.svg',('aio_profile','aio_pitch_x','aio_pitch_y','aio_rotation','aio_x','aio_y','aio_w','aio_l','aio_h')),('Mounting','toolbar-hardware-references.png',('post_d','post_h','post_hole'))],
+ 'Battery':[('Battery and fit','category-battery.svg',('battery_enabled','battery_w','battery_l','battery_h','battery_clearance','battery_y')),('Holder','category-tpu.svg',('battery_mount','battery_auto_route','battery_wall','battery_band','battery_spacing','battery_mount_width','battery_tab_h','battery_head_gap','battery_tool_d'))],
+ 'FPV':[('Camera','category-fpv.svg',('canopy_style','camera_profile','camera_w','camera_h','camera_d','camera_lens_d','camera_lens_l','camera_tilt','camera_x','camera_y','camera_z','camera_side_hole','camera_side_y','camera_side_z')),('Canopy','category-tpu.svg',('canopy_gap','canopy_wall','canopy_rail','canopy_strip_h','canopy_vent_scale','canopy_roof','canopy_clamp','canopy_clamp_hole','canopy_clamp_slot','canopy_tab_d','canopy_tab_h','canopy_fit','canopy_ring_l','canopy_hood_extra','canopy_hood_l','canopy_colour')),('VTX antenna','category-fpv.svg',('canopy_antenna','canopy_antenna_bore','canopy_antenna_wall','canopy_antenna_length','canopy_antenna_angle','canopy_antenna_position','canopy_antenna_side_entry','canopy_antenna_slot','canopy_antenna_zip_tie','canopy_antenna_zip_width','canopy_antenna_zip_depth')),('Virtual camera view','category-fpv.svg',())],
+ 'Finishing':[('Weight / AUW','category-finishing.svg',model.MASS_FIELDS),('Manufacturing','category-finishing.svg',('material','density','nozzle','extrusion','target_mass')),('Appearance','category-frame.svg',('colour','holder_colour','motor_colour','prop_colour','antenna_tip_colour','references')),('Detailed references','toolbar-hardware-references.png',tuple(k for k,_ in model.REFERENCE_FIELDS)+('detail_fasteners','motor_ref_d','motor_shaft_d','motor_bell_h','motor_neck_h','motor_ref_foot_h','motor_total_h','motor_shaft_h','prop_direction','aio_motor_connection','prop_blades','prop_hub_h','battery_cells'))]}
+NON_LENGTH={'canopy_antenna_position','canopy_antenna_slot','canopy_antenna_angle','canopy_vent_scale','motor_tab_angle','vertical_curve','motor_rotation','support_count','support_rotation','aio_rotation','density','target_mass','camera_tilt','prop_blades','battery_cells'} | set(model.MASS_FIELDS)
+
+
+def _exec(dialog):return dialog.exec() if hasattr(dialog,'exec') else dialog.exec_()
+def _label(text):
+    w=QtWidgets.QLabel(text);w.setWordWrap(True);return w
+
+class ZoomView(QtWidgets.QGraphicsView):
+    """Keep the chosen viewport across edits; reset only on Fit or view change."""
+    def __init__(self):
+        super().__init__();self._fitted=False;self._manual=False;self._content=None;self._drag=None
+        self.setTransformationAnchor(QtWidgets.QGraphicsView.AnchorUnderMouse)
+        self.setResizeAnchor(QtWidgets.QGraphicsView.AnchorViewCenter)
+        self.setDragMode(QtWidgets.QGraphicsView.NoDrag)
+        self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff);self.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+    def reset_view(self):
+        self._manual=False
+        if self.scene() is not None and self._content is not None and not self._content.isEmpty():self.fitInView(self._content,QtCore.Qt.KeepAspectRatio);self._fitted=True
+    def finish_draw(self,rect):
+        centre=self.mapToScene(self.viewport().rect().center());self._content=rect
+        margin=max(100.,rect.width()*4,rect.height()*4);self.scene().setSceneRect(rect.adjusted(-margin,-margin,margin,margin))
+        if not self._manual or not self._fitted:self.reset_view()
+        else:self.centerOn(centre)
+    def wheelEvent(self,event):
+        factor=1.2**(event.angleDelta().y()/120.0)
+        scale=self.transform().m11()
+        if .1<scale*factor<300:self.scale(factor,factor);self._manual=True
+        event.accept()
+    def mousePressEvent(self,event):
+        if event.button() in (QtCore.Qt.LeftButton,QtCore.Qt.MiddleButton):
+            self._manual=True;self._drag=event.pos();self.setCursor(QtCore.Qt.ClosedHandCursor);event.accept();return
+        super().mousePressEvent(event)
+    def mouseMoveEvent(self,event):
+        if self._drag is not None:
+            delta=event.pos()-self._drag;self._drag=event.pos();self.horizontalScrollBar().setValue(self.horizontalScrollBar().value()-delta.x());self.verticalScrollBar().setValue(self.verticalScrollBar().value()-delta.y());event.accept();return
+        super().mouseMoveEvent(event)
+    def mouseReleaseEvent(self,event):
+        if self._drag is not None:self._drag=None;self.unsetCursor();event.accept();return
+        super().mouseReleaseEvent(event)
+    def mouseDoubleClickEvent(self,event):self.reset_view();event.accept()
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if not self._manual:self.reset_view()
+
+class Preview(ZoomView):
+    def __init__(self):
+        super().__init__();self.scene_=QtWidgets.QGraphicsScene(self);self.setScene(self.scene_);self.setMinimumSize(280,220);self.mode="Overall"
+        self.setRenderHint(QtGui.QPainter.Antialiasing);self.setBackgroundBrush(QtGui.QColor('#ffffff'))
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if not self._manual:self.reset_view()
+    def mousePressEvent(self,event):
+        if getattr(self,'pick_callback',None) and event.button()==QtCore.Qt.LeftButton:
+            point=self.mapToScene(event.pos());self.pick_callback(point.x(),-point.y());event.accept();return
+        super().mousePressEvent(event)
+    def draw(self,p,selected=()):
+        s=self.scene_;s.clear();ms=model.motors(p);ps=model.posts(p)
+        color=doc.COLOURS.get(p.colour,doc.COLOURS['Magenta']);c=QtGui.QColor.fromRgbF(*color)
+        pen=QtGui.QPen(c.darker(150) if c.lightness()>200 else c);pen.setWidthF(.15);brush=QtGui.QBrush(c)
+        def ellipse(x,y,r,pen,brush):return s.addEllipse(x-r,-y-r,2*r,2*r,pen,brush)
+        def poly(pts,pen,brush):return s.addPolygon(QtGui.QPolygonF([QtCore.QPointF(x,-y) for x,y in pts]),pen,brush)
+        ir=model.inner_radius(p)
+        mode=self.mode;groups={}
+        def mark(name):
+            if mode in ('Overall','FastOverall'):return
+            seen=set().union(*groups.values()) if groups else set()
+            groups[name]=set(s.items())-seen
+        for x,y in ms.values():
+            # Nominal throat and max guard envelope, not exact top profile projection.
+            ellipse(x,y,ir+p.wall+p.rim_extra+max(0,p.inlet_flare,p.outlet_flare),pen,brush)
+            ellipse(x,y,ir,QtGui.QPen(QtCore.Qt.NoPen),QtGui.QBrush(QtGui.QColor('#ffffff')))
+        mark('Guards')
+        if p.battery_enabled:
+            try:
+                # Distinguish the removable holder from the fused frame.
+                integrated=p.battery_mount=='Integrated'
+                holder=QtGui.QColor.fromRgbF(*finishes.printed_finish(p,'WhoopBatteryHolder')[0]) if p.holder_colour!='Match frame' else QtGui.QColor('#c9a46c')
+                hp=QtGui.QPen(c if integrated else holder.darker(150) if holder.lightness()>200 else holder);hp.setWidthF(.2);hp.setStyle(QtCore.Qt.SolidLine if integrated else QtCore.Qt.DashLine)
+                holder.setAlpha(45)
+                hb=QtGui.QBrush(c if integrated else holder)
+                for a,b,width in model.battery_web(p):
+                    poly(model.beam_polygon(a,b,width,width),hp,hb)
+                for x,y in model.battery_mounts(p).values():ellipse(x,y,p.battery_mount_width/2,hp,hb)
+                a=p.battery_w/2+p.battery_clearance+p.battery_wall
+                for cy in model.battery_stations(p):s.addRect(-a,-cy-p.battery_band/2,2*a,p.battery_band,hp,hb)
+            except (ValueError,TypeError,KeyError,OverflowError):pass
+        mark('Battery')
+        specs=[];n=4*p.support_count
+        try:
+            specs=list(model.beam_specs(p))
+            for beam,z1,z2,h2 in specs[n:]:poly(model.beam_polygon(*beam[:5]) if mode=='FastOverall' else model.beam_outline(p,beam,z1,z2,h2),pen,brush)
+        except (ValueError,TypeError,KeyError,OverflowError):pass
+        # Approximate top projection, clipped against each guard opening.
+        for _,pts in model.infill_polygons(p):
+            if len(pts)<3:continue
+            path=QtGui.QPainterPath();path.addPolygon(QtGui.QPolygonF([QtCore.QPointF(x,-y) for x,y in pts]));path.closeSubpath()
+            for mx,my in ms.values():
+                cut=QtGui.QPainterPath();cut.addEllipse(QtCore.QPointF(mx,-my),ir,ir);path=path.subtracted(cut)
+            s.addPath(path,pen,QtGui.QBrush(c.lighter(120)))
+        mark('Structure')
+        try:
+            for beam,z1,z2,h2 in specs[:n]:poly(model.beam_polygon(*beam[:5]) if mode=='FastOverall' else model.beam_outline(p,beam,z1,z2,h2),pen,brush)
+        except (NameError,ValueError,TypeError,KeyError,OverflowError):pass
+        for motor,(x,y) in ms.items():
+            if p.motor_screw_protection:
+                for dx,dy in model.holes(p,motor):ellipse(x+dx,y+dy,p.motor_head_d/2+p.motor_foot_wall,pen,brush)
+            if p.motor_pad_shape=='Round':ellipse(x,y,p.motor_pad_d/2,pen,brush)
+            else:poly([(x+u,y+v) for u,v in model.pad_outline(p,motor)],pen,brush)
+            for pts in model.motor_tab_polygons(p,motor):poly(pts,pen,brush)
+            cutout=QtGui.QBrush(QtGui.QColor('#ffffff'))
+            if p.motor_bore>0:ellipse(x,y,p.motor_bore/2,QtGui.QPen(QtCore.Qt.NoPen),cutout)
+            for dx,dy in model.holes(p,motor):ellipse(x+dx,y+dy,p.motor_hole/2,QtGui.QPen(QtCore.Qt.NoPen),cutout)
+            if p.references and p.motor_mount!='No holes' and p.motor_hole_layout=='Mirrored':
+                ux,uy=model.motor_exit_direction(p,motor)
+                r=p.motor_pad_d/2+.25;end=r+2.0
+                cp=QtGui.QPen(QtGui.QColor('#e8c479'));cp.setWidthF(.35)
+                s.addLine(x+r*ux,-(y+r*uy),x+end*ux,-(y+end*uy),cp)
+        mark('Motors')
+        for x,y in ps.values():
+            ellipse(x,y,p.post_d/2,pen,brush);ellipse(x,y,p.post_hole/2,QtGui.QPen(QtCore.Qt.NoPen),QtGui.QBrush(QtGui.QColor('#ffffff')))
+        mark('Electronics')
+        if p.references and mode!='FastOverall':
+            pp=QtGui.QPen(QtGui.QColor('#829eb2'));pp.setWidthF(.18);pp.setStyle(QtCore.Qt.DashLine)
+            prop_rgb,prop_trans=finishes.prop_finish(p)
+            pc=QtGui.QColor(66,145,174,90) if p.prop_colour==finishes.ORIGINAL else QtGui.QColor.fromRgbF(*prop_rgb)
+            if p.prop_colour!=finishes.ORIGINAL:pc.setAlpha(max(30,round(180*(1-prop_trans/100))))
+            mc=QtGui.QColor(100,110,120,110) if p.motor_colour==finishes.ORIGINAL else QtGui.QColor.fromRgbF(*finishes.motor_finish(p))
+            mc.setAlpha(110)
+            for name,(x,y) in ms.items():
+                ellipse(x,y,p.prop/2,pp,QtGui.QBrush(QtCore.Qt.NoBrush))
+                if p.detail_props:
+                    from .references import blades
+                    for outline in blades(p,x,y,name):poly(outline,pp,QtGui.QBrush(pc))
+                if p.detail_motors:ellipse(x,y,model.motor_reference_dimensions(p)[0]/2,pp,QtGui.QBrush(mc))
+            if p.battery_enabled:
+                bp=QtGui.QPen(QtGui.QColor('#b7a279'));bp.setWidthF(.25);bp.setStyle(QtCore.Qt.DashLine)
+                s.addRect(-p.battery_w/2,-p.battery_y-p.battery_l/2,p.battery_w,p.battery_l,bp,QtGui.QBrush(QtCore.Qt.NoBrush))
+            clash=bool(model.guard_aio_clearances(p)) and not (p.aio_guard_relief and model.guard_relief_possible(p))
+            ap=QtGui.QPen(QtGui.QColor('#e8b65e' if clash else '#81c7a2'));ap.setWidthF(.35 if clash else .2)
+            poly(model.board_corners(p),ap,QtGui.QBrush(QtGui.QColor(41,125,83,100)))
+            if p.detail_aio:
+                from .references import aio_motor_groups,board_rect
+                gold=QtGui.QPen(QtGui.QColor('#c7a359'));gold.setWidthF(.12)
+                for name,cx,cy,nx,ny in aio_motor_groups(p):
+                    for j in (-1,0,1):
+                        a,b=(.07*p.aio_w,.045*p.aio_l) if nx else (.045*p.aio_w,.07*p.aio_l)
+                        px=cx-ny*j*p.aio_w*.065;py=cy+nx*j*p.aio_l*.065
+                        poly(board_rect(p,px-a/2,py-b/2,a,b),gold,QtGui.QBrush(QtGui.QColor('#b58d43')))
+            for x,y in ps.values():ellipse(x,y,p.post_hole/2,ap,QtGui.QBrush(QtCore.Qt.NoBrush))
+        mark('References')
+        if p.canopy_style!='None':
+            from . import canopy as cmod
+            try:radius,yr,paths=cmod.layout(p)
+            except ValueError:radius,yr,paths=0.,0.,[]
+            cc=QtGui.QColor.fromRgbF(*doc.COLOURS.get(p.canopy_colour,doc.COLOURS['Black']))
+            visible_cc=cc.darker(150) if cc.lightness()>200 else cc
+            cp=QtGui.QPen(visible_cc);cp.setWidthF(.22);cp.setJoinStyle(QtCore.Qt.RoundJoin)
+            for path in paths:poly([(x,y) for x,y,z in path],cp,QtGui.QBrush(QtCore.Qt.NoBrush))
+            for x,y in cmod.mount_points(p).values():
+                ellipse(x,y,p.canopy_tab_d/2,pen,QtGui.QBrush(cc));ellipse(x,y,p.post_hole/2,pen,QtGui.QBrush(QtCore.Qt.NoBrush))
+            if radius>0:
+                ring=[cmod.point(p,radius*math.cos(i*math.tau/36),yr,radius*math.sin(i*math.tau/36)) for i in range(36)]
+                poly([(x,y) for x,y,z in ring],cp,QtGui.QBrush(QtCore.Qt.NoBrush))
+            if p.references:
+                pts=[cmod.point(p,x,y,0)[:2] for x,y in ((-p.camera_w/2,-p.camera_d/2),(p.camera_w/2,-p.camera_d/2),(p.camera_w/2,p.camera_d/2),(-p.camera_w/2,p.camera_d/2))]
+                poly(pts,QtGui.QPen(QtGui.QColor('#879ba8')),QtGui.QBrush(QtGui.QColor(110,145,160,110)))
+        mark('Canopy')
+        for idx in selected:
+            if not 0<=idx<len(p.links):continue
+            try:
+                row=p.links[idx];a,b=model.anchor(p,row['start']),model.anchor(p,row['end']);w=row['width'] or p.bridge_width
+                hp=QtGui.QPen(QtGui.QColor('#f6c663'));hp.setWidthF(.45)
+                spec=specs[4*p.support_count+idx]
+                item=poly(model.beam_outline(p,*spec),hp,QtGui.QBrush(QtGui.QColor(246,198,99,110)));item.setZValue(10)
+                for pt in (a,b):ellipse(*pt,.85,hp,QtGui.QBrush(QtGui.QColor('#f6c663'))).setZValue(11)
+            except Exception:pass
+        mark('Selected')
+        if mode not in ('Overall','FastOverall'):
+            keep={mode}
+            if mode=='Structure':keep.add('Selected')
+            for group,items in groups.items():
+                if group not in keep:
+                    for item in items:s.removeItem(item)
+        rect=s.itemsBoundingRect().adjusted(-3,-3,3,3);self.finish_draw(rect)
+
+
+class SidePreview(ZoomView):
+    """Fast radial support section, no FreeCAD geometry or scene-node work."""
+    def __init__(self):
+        super().__init__();self.scene_=QtWidgets.QGraphicsScene(self);self.setScene(self.scene_)
+        self.setMinimumHeight(220);self.setRenderHint(QtGui.QPainter.Antialiasing);self.setBackgroundBrush(QtGui.QColor('#ffffff'))
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if not self._manual:self.reset_view()
+    def draw(self,p):
+        s=self.scene_;s.clear();beam,z1,z2,h2=next(model.beam_specs(p));a,b,w1,w2,bend,h,rib=beam
+        distance=math.dist(a,b);colour=QtGui.QColor.fromRgbF(*doc.COLOURS.get(p.colour,doc.COLOURS['Magenta']))
+        pen=QtGui.QPen(colour.darker(150) if colour.lightness()>200 else colour);pen.setWidthF(.1);brush=QtGui.QBrush(colour)
+        def poly(pts,pen=pen,brush=brush):s.addPolygon(QtGui.QPolygonF([QtCore.QPointF(x,-z) for x,z in pts]),pen,brush)
+        raw=None
+        profiles=model.underside_profiles(p,beam,z1,z2,h2)
+        if profiles:
+            ux=(b[0]-a[0])/distance;uy=(b[1]-a[1])/distance
+            def section_outline(faces):
+                def edge(face,i,j):
+                    x=(face[i][0]+face[j][0])/2;y=(face[i][1]+face[j][1])/2;z=(face[i][2]+face[j][2])/2
+                    return ((x-a[0])*ux+(y-a[1])*uy,z)
+                return [edge(face,0,1) for face in faces]+[edge(face,2,3) for face in reversed(faces)]
+            poly(section_outline(profiles))
+            if rib and p.rib_width>0 and p.rib_h>0:
+                poly(section_outline(model.underside_profiles(p,beam,z1,z2,h2,True)))
+        else:
+            if p.structure_profile=='Flat':stations=[(0,0,h),(distance,0,h)]
+            else:
+                ux=(b[0]-a[0])/distance;uy=(b[1]-a[1])/distance
+                raw=list(model.beam_sections(p,beam,z1,z2,h2))
+                stations=[((x-a[0])*ux+(y-a[1])*uy,z,h) for x,y,ox,oy,z,h,w in raw]
+            poly([(x,z) for x,z,h in stations]+[(x,z+h) for x,z,h in reversed(stations)])
+            if rib and p.rib_width>0 and p.rib_h>0:
+                extras=[model.rib_extra_height(p,beam,z1,z2,h2,st) for st in raw] if raw else [p.rib_h]*len(stations)
+                poly([(x,z+h-.05) for x,z,h in stations]+[(x,z+h+e) for (x,z,h),e in reversed(list(zip(stations,extras)))])
+        padz=model.pad_bottom(p);s.addRect(-p.motor_pad_d/2,-padz-p.motor_pad_h,p.motor_pad_d,p.motor_pad_h,pen,brush)
+        from .geometry import guard_profile
+        profile=guard_profile(p);poly([(r,z) for z,ir,r in profile]+[(ir,z) for z,ir,r in reversed(profile)])
+        pp=QtGui.QPen(QtGui.QColor('#829eb2'));pp.setWidthF(.15);pp.setStyle(QtCore.Qt.DashLine)
+        s.addLine(0,-p.prop_z,p.prop/2,-p.prop_z,pp)
+        if p.detail_motors and abs(model.reference_prop_z(p)-p.prop_z)>.05:
+            rp=QtGui.QPen(QtGui.QColor('#e6b96b'));rp.setWidthF(.15);rp.setStyle(QtCore.Qt.DashLine)
+            s.addLine(0,-model.reference_prop_z(p),p.prop/2,-model.reference_prop_z(p),rp)
+        # AIO seating height as a datum only, not a projected board outline.
+        ap=QtGui.QPen(QtGui.QColor('#72ba91'));ap.setWidthF(.15);ap.setStyle(QtCore.Qt.DashLine)
+        s.addLine(-p.motor_pad_d/2,-p.post_h,distance+p.wall,-p.post_h,ap)
+        rect=s.itemsBoundingRect().adjusted(-1,-1,1,1);self.finish_draw(rect)
+
+
+class WhoopDialog(QtWidgets.QDialog):
+    def __init__(self,settings=None):
+        super().__init__(Gui.getMainWindow());self.settings=settings;self.widgets={};self.field_labels={};self._loading=True;self._body=None;self._holders={};self._assembly=None;self._signature=None;self._frame_cache=FrameCache();self._printed_masses=None
+        self.setWindowTitle('RotorForge — Whoop Editor — '+('Edit frame' if settings is not None else 'New frame'));self.setWindowFlags(self.windowFlags() | QtCore.Qt.WindowMinimizeButtonHint | QtCore.Qt.WindowMaximizeButtonHint | QtCore.Qt.WindowCloseButtonHint);self.resize(1180,780);self.setMinimumSize(900,600)
+        root=QtWidgets.QVBoxLayout(self)
+        top=QtWidgets.QHBoxLayout();root.addLayout(top);top.addStretch(1)
+        self.units=QtWidgets.QComboBox();self.units.addItems(['Millimetres','Inches']);self.units.setCurrentIndex(int(preferred_inches()));self.units.setToolTip('Change editable length units and dimensional readouts. CAD geometry and saved dimensions remain metric. Structure connection table dimensions remain in mm.');top.addWidget(self.units);self.units.currentIndexChanged.connect(self.change_units)
+        split=QtWidgets.QSplitter(QtCore.Qt.Horizontal);root.addWidget(split,1)
+        from ..editor_navigation import CategorySections, WrappingSections
+        self.tabs=CategorySections();split.addWidget(self.tabs)
+        self.locations={}
+        for name,icon,fields in PAGES:
+            inner=WrappingSections();index=self.tabs.addTab(inner,QtGui.QIcon(icon_path(icon)),'');self.tabs.setTabToolTip(index,name);self.tabs.setTabWhatsThis(index,'Open the '+name+' section.');inner.setAccessibleName(name)
+            by_key={f[0]:f for f in fields}
+            for section_name,subicon,keys in GROUPS[name]:
+                scroll=QtWidgets.QScrollArea();scroll.setWidgetResizable(True);page=QtWidgets.QWidget();scroll.setWidget(page);v=QtWidgets.QVBoxLayout(page);f=QtWidgets.QFormLayout();f.setFieldGrowthPolicy(QtWidgets.QFormLayout.AllNonFixedFieldsGrow);v.addLayout(f)
+                si=inner.addTab(scroll,section_name);inner.buttons[si].setIcon(QtGui.QIcon(icon_path(subicon)));inner.buttons[si].setIconSize(QtCore.QSize(18,18));scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+                if name=='FPV' and section_name=='Virtual camera view':
+                    from .virtual_view import workspace
+                    self.camera_view_page=scroll;self.camera_view_category=inner
+                    self.camera_workspace=workspace(self,self.camera_view_assembly)
+                    v.addWidget(self.camera_workspace,1)
+                    continue
+                section_fields=[by_key[k] for k in keys]
+                for k in keys:self.locations[k]=(inner,scroll)
+                for spec in section_fields:
+                    key,label,*limits=spec
+                    if len(limits)==1 and isinstance(limits[0],tuple):
+                        w=QtWidgets.QComboBox();w.addItems(list(limits[0]))
+                        if key in model.APPEARANCE_FIELDS:
+                            for index,finish_name in enumerate(limits[0]):
+                                rgb=finishes.swatch(key,finish_name)
+                                if rgb is not None:
+                                    pix=QtGui.QPixmap(16,16);pix.fill(QtGui.QColor.fromRgbF(*rgb));w.setItemIcon(index,QtGui.QIcon(pix))
+                        w.currentIndexChanged.connect(self.changed)
+                    elif len(limits)==1:
+                        w=QtWidgets.QCheckBox();w.toggled.connect(self.changed)
+                    else:
+                        low,high,step=limits
+                        w=QtWidgets.QSpinBox() if key in ('support_count','prop_blades','battery_cells') else (QtWidgets.QDoubleSpinBox() if key in NON_LENGTH else LengthDisplaySpinBox())
+                        if key not in ('support_count','prop_blades','battery_cells'):w.setDecimals(3)
+                        w.setRange(low,high);w.setSingleStep(step)
+                        if key not in NON_LENGTH:w.setSuffix(' mm');w.set_inches(bool(self.units.currentIndex()))
+                        elif key in model.MASS_FIELDS:w.setSuffix(' g')
+                        w.valueChanged.connect(self.changed)
+                    self.widgets[key]=w;f.addRow(label,w);self.field_labels[key]=f.labelForField(w);set_field_tip(f,w,FIELD_TIPS[key])
+                if name=='Finishing' and section_name=='Weight / AUW':
+                    v.addWidget(_label('Enter measured weights in grams. Motors, propellers and fasteners are counted automatically. AIO includes integrated VTX/receiver; enter only a separate VTX above. Battery weight is independent of the printed holder; set zero for no battery. Camera and its screws are counted when a canopy is selected. Defaults are nominal allowances, not manufacturer specifications.'))
+                    self.weight_breakdown=_label('');v.addWidget(self.weight_breakdown)
+                    b=QtWidgets.QPushButton('Calculate weight / AUW');b.setToolTip(ACTION_TIPS['Calculate weight / AUW']);b.setAutoDefault(False);b.clicked.connect(self.calculate);v.addWidget(b)
+                if name=='FPV' and section_name=='Camera':
+                    combo=QtWidgets.QComboBox();combo.addItems(list(fpv.COMBINATIONS));f.addRow('Camera / AIO combination',combo);set_field_tip(f,combo,'Choose a camera and AIO combination, then load its dimensions. You can edit the loaded dimensions afterwards.')
+                    b=QtWidgets.QPushButton('Load camera and AIO dimensions');b.setToolTip(ACTION_TIPS['Load camera and AIO dimensions']);b.clicked.connect(lambda _,c=combo:self.load_fpv_combination(c.currentText()));v.addWidget(b)
+                    v.addWidget(_label('Dimensions remain editable. Lens/body split, side mounting axes and board component placement are estimates; measure actual hardware.'))
+                if name=='Structure' and section_name=='Connections':self.make_links(v)
+                if name=='Structure' and section_name=='Gap reinforcement':v.addWidget(_label('Select the central or individual guard gaps to reinforce. Panels follow the motor and AIO layout; the printable solid trims guard openings and component envelopes. Set the panel Z to overlap the existing structure.'))
+                if name=='FPV' and section_name=='Canopy':v.addWidget(_label('Continuous tapered shell with four shared mounting seats. Openings are adjustable; the light style has open-bottom arches. Check lens fit, access to the board, fasteners and slicer overhangs.'))
+                if name=='Finishing' and section_name=='Detailed references':v.addWidget(_label('Detailed hardware models are approximate visual references. Simple references remain available independently. Reference solids are never included in printed mass or exports.'))
+                if name=='Battery' and section_name=='Holder':v.addWidget(_label('Integrated or detachable on the existing AIO through-holes. Inspect supports and fastener length.'))
+                v.addStretch(1)
+        right=QtWidgets.QWidget();r=QtWidgets.QVBoxLayout(right);split.addWidget(right);split.setSizes([545,635]);split.setStretchFactor(0,5);split.setStretchFactor(1,6)
+        self.preview_mode=QtWidgets.QComboBox()
+        for text,mode in [('Detailed overview — top view','Overall'),('Fast overview — schematic','FastOverall'),('Propeller guards','Guards'),('Motor pads and supports','Motors'),('Structural connections','Structure'),('AIO mounting','Electronics'),('Battery holder','Battery'),('FPV canopy','Canopy'),('Radial motor support section','Side')]:self.preview_mode.addItem(text,mode)
+        self.preview_mode.setToolTip('Select a detailed or schematic top view, a component-specific view, or the radial motor support section.');r.addWidget(self.preview_mode);tools=QtWidgets.QHBoxLayout();tools.addWidget(_label('Wheel: zoom • drag: pan • double-click: fit'),1);fit=QtWidgets.QPushButton('Fit view');fit.setToolTip(ACTION_TIPS['Fit view']);fit.setAutoDefault(False);fit.clicked.connect(self.fit_preview);tools.addWidget(fit);r.addLayout(tools)
+        self.preview=Preview();self.side_preview=SidePreview();
+        for view in (self.preview,self.side_preview):view.setToolTip('Scroll to zoom, drag to pan, or double-click to fit the preview.');
+        self.preview_stack=QtWidgets.QStackedWidget();self.preview_stack.addWidget(self.preview);self.preview_stack.addWidget(self.side_preview);r.addWidget(self.preview_stack,1);self.preview_mode.currentIndexChanged.connect(self.change_preview)
+        self.summary=_label('');self.summary.setStyleSheet('font-weight:bold;padding:6px;');r.addWidget(self.summary);self.weight_result=_label('');self.weight_result.setStyleSheet('font-weight:bold;');r.addWidget(self.weight_result);mass=QtWidgets.QPushButton('Calculate weight / AUW');mass.setToolTip(ACTION_TIPS['Calculate weight / AUW']);mass.setAutoDefault(False);mass.clicked.connect(self.calculate);r.addWidget(mass);self.status=QtWidgets.QPlainTextEdit();self.status.setReadOnly(True);self.status.setMaximumHeight(130);r.addWidget(self.status)
+        self.preview_panel=right
+        self.tabs.currentChanged.connect(self.camera_workspace_changed)
+        self.camera_view_category.currentChanged.connect(self.camera_workspace_changed)
+        row=QtWidgets.QHBoxLayout();root.addLayout(row)
+        for title,fn in [('Load settings…',self.load),('Save settings…',self.save)]:
+            b=QtWidgets.QPushButton(title);b.setToolTip(ACTION_TIPS[title]);b.clicked.connect(fn);row.addWidget(b)
+        self.find_control=QtWidgets.QLineEdit();self.find_control.setPlaceholderText('Find a control…');self.find_control.setToolTip('Type a control name or section and choose a result to jump to its settings.');row.addWidget(self.find_control,1)
+        self.search_keys={f'{name} > {label} > {spec[1]}':spec[0] for name,_,fields in PAGES for label,_,keys in GROUPS[name] for spec in fields if spec[0] in keys}
+        self.search_keys['FPV > Virtual camera view > Render camera view']='@camera_view'
+        completer=QtWidgets.QCompleter(sorted(self.search_keys),self);completer.setCaseSensitivity(QtCore.Qt.CaseInsensitive);completer.setFilterMode(QtCore.Qt.MatchContains);self.find_control.setCompleter(completer);completer.activated[str].connect(self.jump_to_control)
+        self.find_control.returnPressed.connect(lambda:self.jump_to_control(self.find_control.text()))
+        row.addStretch(1);b=QtWidgets.QPushButton('Cancel');b.clicked.connect(self.reject);row.addWidget(b);self.generate=QtWidgets.QPushButton('Update frame' if settings is not None else 'Create frame');self.generate.clicked.connect(self.apply);row.addWidget(self.generate)
+        self.timer=QtCore.QTimer(self);self.timer.setSingleShot(True);self.timer.setInterval(120);self.timer.timeout.connect(self.refresh)
+        self.set_values(doc.read(settings) if settings is not None else model.new_frame_parameters())
+        self._loading=False;self.refresh()
+
+    def jump_to_control(self,text):
+        key=self.search_keys.get(text)
+        if key is None:
+            matches=[k for label,k in self.search_keys.items() if text.strip() and text.lower() in label.lower()]
+            if not matches:return
+            key=matches[0]
+        if key=='@camera_view':
+            self.tabs.setCurrentWidget(self.camera_view_category);self.camera_view_category.setCurrentWidget(self.camera_view_page)
+            self.camera_workspace.render_button.setFocus();return
+        inner,page=self.locations[key];self.tabs.setCurrentWidget(inner);inner.setCurrentWidget(page)
+        w=self.widgets[key]
+        if not w.isHidden():page.ensureWidgetVisible(w);w.setFocus()
+    def fit_preview(self):self.preview_stack.currentWidget().reset_view()
+    def change_preview(self,*_):
+        mode=self.preview_mode.currentData();self.preview_stack.setCurrentIndex(int(mode=='Side'))
+        if mode!='Side':self.preview.mode=mode
+        self.fit_preview()
+        if not self._loading:self.refresh()
+    def make_links(self,v):
+        v.addWidget(_label('Select attachment points from the menus, or pick them in the top view. Width and height of 0 inherit the defaults. Bend changes the curve; Rib adds reinforcement.'))
+        self.links=QtWidgets.QTableWidget(0,6);self.links.setHorizontalHeaderLabels(['Start attachment','End attachment','Width','Height','Bend','Rib']);self.links.setMinimumHeight(300)
+        for col,tip in enumerate(LINK_TIPS):self.links.horizontalHeaderItem(col).setToolTip(tip)
+        header=self.links.horizontalHeader();header.setSectionResizeMode(QtWidgets.QHeaderView.Interactive)
+        for col,w in enumerate((185,185,62,62,62,42)):self.links.setColumnWidth(col,w)
+        self.links.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows);self.links.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
+        self.links.itemChanged.connect(self.changed);self.links.itemSelectionChanged.connect(self.highlight_link);v.addWidget(self.links)
+        row=QtWidgets.QHBoxLayout();v.addLayout(row)
+        for label,fn in [('Add link',self.add_link),('Duplicate',self.duplicate_links),('Remove',self.remove_links),('Restore defaults',self.reset_links)]:
+            b=QtWidgets.QPushButton(label);b.setToolTip(ACTION_TIPS[label]);b.clicked.connect(fn);row.addWidget(b)
+        row=QtWidgets.QHBoxLayout();v.addLayout(row)
+        for label,fn in [('Mirror L/R',lambda:self.mirror_links('X')),('Mirror F/R',lambda:self.mirror_links('Y')),('Pick start',lambda:self.start_pick(0)),('Pick end',lambda:self.start_pick(1))]:
+            b=QtWidgets.QPushButton(label);b.setToolTip(ACTION_TIPS[label]);b.clicked.connect(fn);row.addWidget(b)
+        row=QtWidgets.QHBoxLayout();v.addLayout(row);self.link_template=QtWidgets.QComboBox();self.link_template.addItems(['AIO diamond','AIO to guards','Guard-to-guard bridges']);self.link_template.setToolTip('Select a predefined group of connections to add to your current layout.');row.addWidget(self.link_template,1)
+        b=QtWidgets.QPushButton('Add group');b.setToolTip(ACTION_TIPS['Add group']);b.clicked.connect(self.add_group);row.addWidget(b)
+        row=QtWidgets.QHBoxLayout();v.addLayout(row);self.structure_template=QtWidgets.QComboBox();self.structure_template.addItems(list(model.TEMPLATES));self.structure_template.setToolTip('Choose a complete structural connection template to replace the current links.');row.addWidget(self.structure_template,1)
+        b=QtWidgets.QPushButton('Apply structure template');b.setToolTip(ACTION_TIPS['Apply structure template']);b.clicked.connect(self.apply_structure_template);row.addWidget(b)
+        self.pick_info=_label('Select a row to highlight its connection in the preview. Advanced: enter an anchor code or X,Y in mm. Table dimensions are in mm.');v.addWidget(self.pick_info);self._pick=None
+
+    def anchor_box(self,value):
+        w=QtWidgets.QComboBox();w.setEditable(True);w.setInsertPolicy(QtWidgets.QComboBox.NoInsert)
+        for code,label in model.anchor_choices():w.addItem(label,code)
+        self.set_anchor(w,value);w.activated.connect(lambda _index,w=w:self.select_anchor_row(w));w.setToolTip('Choose a named attachment or enter custom X,Y coordinates in mm.');w.currentTextChanged.connect(self.changed);return w
+    def select_anchor_row(self,w):
+        if self._loading:return
+        for i in range(self.links.rowCount()):
+            if w in (self.links.cellWidget(i,0),self.links.cellWidget(i,1)):
+                self.links.selectRow(i);break
+    def set_anchor(self,w,value):
+        i=w.findData(value)
+        if i>=0:w.setCurrentIndex(i)
+        else:w.setCurrentIndex(-1);w.setEditText(value)
+    def anchor_value(self,w):
+        text=w.currentText().strip();i=w.findText(text)
+        return w.itemData(i) if i>=0 else text
+    def append_link(self,d):
+        t=self.links;i=t.rowCount();t.insertRow(i)
+        for col,k in enumerate(('start','end','width','height','bend','rib')):
+            if col<2:
+                item=QtWidgets.QTableWidgetItem();item.setFlags(item.flags()&~QtCore.Qt.ItemIsEditable);t.setItem(i,col,item);t.setCellWidget(i,col,self.anchor_box(d[k]));item.setToolTip(LINK_TIPS[col]);t.cellWidget(i,col).setToolTip(LINK_TIPS[col]);continue
+            item=QtWidgets.QTableWidgetItem('' if k=='rib' else str(d[k]));item.setToolTip(LINK_TIPS[col]);
+            if k=='rib':item.setFlags((item.flags()|QtCore.Qt.ItemIsUserCheckable)&~QtCore.Qt.ItemIsEditable);item.setCheckState(QtCore.Qt.Checked if d[k] else QtCore.Qt.Unchecked)
+            t.setItem(i,col,item)
+    def link_row(self,i):
+        t=self.links
+        return dict(start=self.anchor_value(t.cellWidget(i,0)),end=self.anchor_value(t.cellWidget(i,1)),width=float(t.item(i,2).text()),height=float(t.item(i,3).text()),bend=float(t.item(i,4).text()),rib=t.item(i,5).checkState()==QtCore.Qt.Checked)
+    def selected_rows(self):return sorted({i.row() for i in self.links.selectedIndexes()} or ({self.links.currentRow()} if self.links.currentRow()>=0 else set()))
+    def add_rows(self,rows,unique=False):
+        old=self._loading;self._loading=True
+        try:
+            existing=[self.link_row(i) for i in range(self.links.rowCount())] if unique else []
+            for row in rows:
+                if self.links.rowCount()>=64:break
+                if unique and any((r['start']==row['start'] and r['end']==row['end'] and r['bend']==row['bend']) or (r['start']==row['end'] and r['end']==row['start'] and r['bend']==-row['bend']) for r in existing):continue
+                self.append_link(row);existing.append(row)
+            if self.links.rowCount():self.links.selectRow(self.links.rowCount()-1)
+        finally:self._loading=old
+        self.changed()
+    def add_link(self):self.add_rows([dict(start='FL:ring:Front',end='Front',width=0,height=0,bend=0,rib=True)])
+    def duplicate_links(self):
+        try:self.add_rows([self.link_row(i) for i in self.selected_rows()])
+        except Exception as exc:QtWidgets.QMessageBox.warning(self,'Structure',str(exc))
+    def mirror_links(self,axis):
+        try:self.add_rows([model.mirrored_link(self.link_row(i),axis,self.values()) for i in self.selected_rows()],True)
+        except Exception as exc:QtWidgets.QMessageBox.warning(self,'Structure',str(exc))
+    def add_group(self):
+        groups=(model.defaults_links()[:4],model.defaults_links()[4:12],model.defaults_links()[12:])
+        try:self.add_rows(groups[self.link_template.currentIndex()],True)
+        except Exception as exc:QtWidgets.QMessageBox.warning(self,'Structure',str(exc))
+    def apply_structure_template(self):
+        if QtWidgets.QMessageBox.question(self,'Apply structure template','Replace all current structural connections with editable template links?')!=QtWidgets.QMessageBox.Yes:return
+        self._pick=None;self.preview.pick_callback=None;self.preview.setCursor(QtCore.Qt.ArrowCursor)
+        old=self._loading;self._loading=True
+        try:self.links.setRowCount(0);self.add_rows(model.structure_template(self.structure_template.currentText()))
+        finally:self._loading=old
+        self.changed()
+    def remove_links(self):
+        for i in reversed(self.selected_rows()):self.links.removeRow(i)
+        self._pick=None;self.preview.pick_callback=None;self.preview.setCursor(QtCore.Qt.ArrowCursor);self.changed()
+    def reset_links(self):
+        if QtWidgets.QMessageBox.question(self,'Restore default links','Replace all custom structural links?')!=QtWidgets.QMessageBox.Yes:return
+        self._pick=None;self.preview.pick_callback=None;self.preview.setCursor(QtCore.Qt.ArrowCursor);self.links.setRowCount(0);self.add_rows(model.defaults_links())
+    def highlight_link(self):
+        if not self._loading and hasattr(self,'preview'):
+            self._pick=None
+            self.preview.pick_callback=None;self.preview.setCursor(QtCore.Qt.ArrowCursor)
+            try:
+                p=self.values()
+                with model.evaluation_scope(p):self.preview.draw(p,self.selected_rows())
+            except Exception:pass
+    def start_pick(self,col):
+        rows=self.selected_rows()
+        if not rows:return
+        self.preview_mode.setCurrentIndex(self.preview_mode.findData("Overall"));self._pick=(rows[0],col);self.preview.pick_callback=self.finish_pick;self.preview.setCursor(QtCore.Qt.CrossCursor)
+        self.pick_info.setText('Click a motor centre, AIO post or guard circumference in the preview; other locations become custom X,Y points.')
+    def finish_pick(self,x,y):
+        if self._pick is None:return
+        row,col=self._pick;self._pick=None;self.preview.pick_callback=None;self.preview.setCursor(QtCore.Qt.ArrowCursor)
+        try:
+            p=self.values();code=model.pick_anchor(p,x,y)
+            self.set_anchor(self.links.cellWidget(row,col),code);self.changed()
+        except Exception as exc:QtWidgets.QMessageBox.warning(self,'Structure',str(exc))
+        self.pick_info.setText('Select a row to highlight it. Guard picks use fixed angles; choose a named target in the menu to follow moving components.')
+    def values(self):
+        data={}
+        for k,w in self.widgets.items():
+            if isinstance(w,QtWidgets.QComboBox):data[k]=w.currentText()
+            elif isinstance(w,QtWidgets.QCheckBox):data[k]=w.isChecked()
+            else:data[k]=w.value()
+        rows=[]
+        for i in range(self.links.rowCount()):
+            try:rows.append(self.link_row(i))
+            except (ValueError,AttributeError):raise ValueError(f'Connection row {i+1}: enter valid numeric dimensions.')
+        data['links']=rows;return model.Parameters.from_dict(data)
+    def set_values(self,p):
+        # Never silently clamp a saved design to the controls' current ranges.
+        for k,w in self.widgets.items():
+            val=getattr(p,k)
+            if isinstance(w,QtWidgets.QComboBox) and w.findText(val)<0:raise ValueError('Unsupported value: '+k)
+            if hasattr(w,'minimum') and hasattr(w,'maximum') and not w.minimum()<=val<=w.maximum():raise ValueError('Saved value outside editor range: '+k)
+        old=self._loading;self._loading=True
+        try:
+            for k,w in self.widgets.items():
+                val=getattr(p,k)
+                if isinstance(w,QtWidgets.QComboBox):w.setCurrentText(val)
+                elif isinstance(w,QtWidgets.QCheckBox):w.setChecked(val)
+                else:w.setValue(val)
+            self._pick=None
+            if hasattr(self,'preview'):self.preview.pick_callback=None;self.preview.setCursor(QtCore.Qt.ArrowCursor)
+            self.links.setRowCount(0)
+            for row in p.links:self.append_link(row)
+        finally:self._loading=old
+        self._body=None;self._holders={};self._assembly=None;self._signature=None;self._printed_masses=None
+        if not old:self.refresh()
+    def change_units(self,index):
+        save_preference(bool(index))
+        for w in self.widgets.values():
+            if isinstance(w,LengthDisplaySpinBox):w.set_inches(bool(index))
+        if not self._loading:
+            self.timer.stop();self.refresh()
+    def changed(self,*args):
+        if self._loading:return
+        if any(self.sender() is self.widgets.get(k) for k in model.MASS_FIELDS):
+            # Nominal masses do not invalidate validated geometry or the optical preview.
+            try:self.update_weight(self.values())
+            except (ValueError,TypeError) as exc:self.weight_result.setText(str(exc));self.weight_breakdown.setText(str(exc))
+            return
+        if any(self.sender() is self.widgets.get(k) for k in model.APPEARANCE_FIELDS):
+            self.timer.start();return
+        if self.sender() is self.widgets.get('camera_profile'):
+            self.set_values(fpv.with_camera(self.values(),self.widgets['camera_profile'].currentText()));return
+        if self.sender() is self.widgets.get('aio_profile'):
+            self.set_values(fpv.with_aio(self.values(),self.widgets['aio_profile'].currentText()));return
+        # A material selection updates density; custom density remains editable.
+        if self.sender() is self.widgets.get('material'):
+            name=self.widgets['material'].currentText()
+            if name!='Custom':self.widgets['density'].setValue(model.MATERIALS[name])
+        self._body=None;self._holders={};self._assembly=None;self._signature=None;self._printed_masses=None;self.generate.setEnabled(False);self.timer.start()
+        self.camera_workspace.invalidate()
+        self.weight_result.setText('Weight / AUW: calculate for current geometry.')
+        self.weight_breakdown.setText('Weight / AUW needs recalculation for current geometry.')
+    def field_visible(self,key,on):
+        widget=self.widgets[key];label=self.field_labels[key]
+        if widget.isHidden()==bool(on):widget.setVisible(on)
+        if label is not None and label.isHidden()==bool(on):label.setVisible(on)
+    def refresh(self):
+        try:
+            p=self.values()
+            with model.evaluation_scope(p):self._refresh_snapshot(p)
+        except Exception as exc:self.status.setPlainText(str(exc));self.generate.setEnabled(False)
+    def _refresh_snapshot(self,p):
+        errors,warnings=model.validate(p)
+        self.camera_workspace.sync_parameters(p)
+        if self.preview_stack.currentIndex()==0:self.preview.draw(p,self.selected_rows())
+        else:self.side_preview.draw(p)
+        visibility={}
+        def set_visibility(key,on):visibility[key]=bool(on)
+        for k in self.widgets:
+            if (k.startswith('camera_') or k.startswith('canopy_')) and k!='canopy_style':set_visibility(k,p.canopy_style!='None')
+        antenna_on=p.canopy_style!='None' and p.canopy_antenna
+        tube_on=antenna_on and p.canopy_style==model.OPEN_CANOPY
+        set_visibility('canopy_antenna_bore',antenna_on)
+        set_visibility('canopy_antenna_angle',tube_on)
+        set_visibility('canopy_antenna_position',antenna_on and p.canopy_style==model.SCULPTED_CANOPY)
+        for k in ('canopy_antenna_wall','canopy_antenna_length','canopy_antenna_side_entry','canopy_antenna_zip_tie'):
+            set_visibility(k,tube_on)
+        set_visibility('canopy_antenna_slot',tube_on and p.canopy_antenna_side_entry)
+        for k in ('canopy_antenna_zip_width','canopy_antenna_zip_depth'):
+            set_visibility(k,tube_on and p.canopy_antenna_zip_tie)
+        side=p.canopy_style!='None'
+        for k in ('camera_side_hole','camera_side_y','camera_side_z'):set_visibility(k,side)
+        for k in ('canopy_clamp','canopy_ring_l'):set_visibility(k,p.canopy_style!='None' and not side)
+        for k in ('canopy_clamp_hole','canopy_clamp_slot'):set_visibility(k,p.canopy_style!='None' and not side and p.canopy_clamp)
+        set_visibility('canopy_hood_extra',p.canopy_style!='None')
+        set_visibility('canopy_hood_l',p.canopy_style==model.SCULPTED_CANOPY)
+        set_visibility('canopy_vent_scale',p.canopy_style==model.OPEN_CANOPY)
+        set_visibility('canopy_roof',False)
+        for k,flag in [('motor_ref_d',p.detail_motors),('motor_bell_h',p.detail_motors),('motor_neck_h',p.detail_motors and not p.motor_total_h),('motor_ref_foot_h',p.detail_motors),('motor_total_h',p.detail_motors),('motor_shaft_h',p.detail_motors),('motor_shaft_d',p.detail_motors or p.detail_props),('prop_direction',p.detail_props),('aio_motor_connection',p.detail_aio),('prop_blades',p.detail_props),('prop_hub_h',p.detail_props or p.detail_motors),('battery_cells',p.detail_battery and p.battery_enabled)]:set_visibility(k,flag)
+        set_visibility('detail_camera',p.canopy_style!='None')
+        set_visibility('detail_antenna',p.canopy_style!='None' and p.canopy_antenna)
+        set_visibility('antenna_tip_colour',antenna_on and p.detail_antenna)
+        raised=p.structure_profile!='Flat'
+        for k in ('guard_lift','motor_pad_z','support_end_h','support_attach_z','bridge_attach_z','junction_extra','junction_length'):set_visibility(k,raised)
+        set_visibility('support_tip_width',p.support_taper)
+        set_visibility('support_end_h',raised and p.support_taper)
+        set_visibility('support_junctions',raised)
+        for k in ('rib_width','rib_h'):set_visibility(k,p.support_ribs or any(row['rib'] for row in p.links))
+        set_visibility('vertical_curve',p.structure_profile=='Curved')
+        set_visibility('smooth_struts',p.structure_profile=='Curved')
+        for k in ('motor_pattern','motor_hole','motor_screw_protection'):set_visibility(k,p.motor_mount!='No holes')
+        set_visibility('motor_hole_layout',p.motor_mount!='No holes' or p.motor_tabs)
+        set_visibility('motor_rotation',p.motor_mount!='No holes' or p.motor_tabs)
+        for k in ('motor_base_d','motor_tab_gap','motor_tab_wall','motor_tab_h','motor_tab_angle'):set_visibility(k,p.motor_tabs)
+        for k in ('motor_head_d','motor_foot_wall','motor_foot_h'):set_visibility(k,p.motor_screw_protection and p.motor_mount!='No holes')
+        for k in self.widgets:
+            if k.startswith('battery_') and k!='battery_enabled':set_visibility(k,p.battery_enabled)
+        set_visibility('holder_colour',p.battery_enabled and p.battery_mount!='Integrated')
+        set_visibility('battery_auto_route',p.battery_enabled and raised)
+        for k in ('fill_h','fill_z'):set_visibility(k,any(getattr(p,key) for key,_ in model.INFILL_FIELDS))
+        for key,on in visibility.items():self.field_visible(key,on)
+        ms=model.motors(p);points=list(ms.values());g=min(math.dist(a,b) for i,a in enumerate(points) for b in points[i+1:])-p.prop
+        units=bool(self.units.currentIndex());fmt=lambda n:length(n,units,'.2f')
+        self.summary.setText(f'Diagonals: {fmt(math.dist(ms["FL"],ms["RR"]))} / {fmt(math.dist(ms["FR"],ms["RL"]))}\nMinimum propeller gap: {fmt(g)} · AIO rotation: {p.aio_rotation:g}°\n{p.structure_profile} · guard base {fmt(model.guard_bottom(p))} · motor seat {fmt(model.pad_bottom(p)+p.motor_pad_h)} · AIO seat {fmt(p.post_h)}\nMotor seat to prop plane: {fmt(p.prop_z-model.pad_bottom(p)-p.motor_pad_h)}\n'+(f'Seated propeller reference Z: {fmt(model.reference_prop_z(p))} (design Z: {fmt(p.prop_z)})\n' if p.detail_motors else ''))
+        self.update_weight(p)
+        self.status.setPlainText('\n'.join(['FIX: '+e for e in errors]+['CHECK: '+w for w in warnings]) or 'Dimension checks passed. Exact solid connectivity is checked when calculating mass or creating the frame.')
+        self.generate.setEnabled(not errors)
+    def update_weight(self,p):
+        valid=self._body is not None and self._signature==model.geometry_signature(p)
+        if valid:
+            if self._printed_masses is None or self._printed_masses[0]!=self._signature:
+                self._printed_masses=(self._signature,printed_component_masses(p,self._body,self._holders))
+            m=equipped_mass_properties(p,printed_masses=self._printed_masses[1])
+        else:m=equipped_mass_properties(p)
+        lines=[f'{name}: {count} × {mass:.3f} g = {count*mass:.3f} g' for name,count,mass in m.equipment if count]
+        lines.append(f'Equipment (without battery): {m.equipment_g:.2f} g')
+        if valid:
+            lines.extend([f'Printed frame: {m.frame_g:.2f} g (includes integrated holder)',
+                          f'Canopy: {m.canopy_g:.2f} g • Separate holder: {m.holder_g:.2f} g',
+                          f'Total printed: {m.printed_g:.2f} g',f'Dry weight: {m.dry_g:.2f} g',
+                          f'Battery: {m.battery_g:.2f} g',f'All-up weight (AUW): {m.auw_g:.2f} g'])
+            self.weight_result.setText(f'Printed: {m.printed_g:.2f} g  •  Dry: {m.dry_g:.2f} g  •  AUW: {m.auw_g:.2f} g')
+        else:
+            lines.extend([f'Battery: {m.battery_g:.2f} g','Calculate weight / AUW to obtain current printed, dry and loaded totals.'])
+            self.weight_result.setText('Weight / AUW: calculate for current geometry.')
+        self.weight_breakdown.setText('\n'.join(lines))
+    def load(self):
+        path,_=QtWidgets.QFileDialog.getOpenFileName(self,'Load Whoop settings','','Whoop JSON (*.json)')
+        if path:
+            try:self.set_values(model.load(Path(path).read_text(encoding='utf-8')))
+            except Exception as exc:QtWidgets.QMessageBox.warning(self,'Cannot load Whoop settings',str(exc))
+    def save(self):
+        path,_=QtWidgets.QFileDialog.getSaveFileName(self,'Save Whoop settings','WhoopSettings.json','Whoop JSON (*.json)')
+        if path:
+            try:Path(path if path.lower().endswith('.json') else path+'.json').write_text(model.dump(self.values()),encoding='utf-8')
+            except Exception as exc:QtWidgets.QMessageBox.warning(self,'Cannot save Whoop settings',str(exc))
+    def exact(self,p):
+        sig=model.geometry_signature(p)
+        if self._body is None or sig!=self._signature:
+            from .geometry import build_assembly,AIOClearanceError
+            try:
+                assembly=build_assembly(p,self._frame_cache)
+            except AIOClearanceError as exc:
+                if exc.relief:
+                    QtWidgets.QApplication.restoreOverrideCursor()
+                    try:
+                        choice=QtWidgets.QMessageBox.question(self,'Local AIO guard clearance',
+                            str(exc)+'\n\nKeep the AIO height and all structural connections? Yes: try local outer guard relief (0.2 mm clearance). No: keep guards unchanged and consider raising the AIO. Cancel: return to editor.',
+                            QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No|QtWidgets.QMessageBox.Cancel,QtWidgets.QMessageBox.Yes)
+                    finally:QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+                    if choice==QtWidgets.QMessageBox.Cancel:return None
+                    if choice==QtWidgets.QMessageBox.Yes:
+                        from dataclasses import replace
+                        candidate=replace(p,aio_guard_relief=True)
+                        assembly=build_assembly(candidate,self._frame_cache)  # verify before committing any change
+                        self.widgets['aio_guard_relief'].setChecked(True)
+                        p.aio_guard_relief=True
+                        self.timer.stop();self.refresh()
+                        self._assembly=assembly;self._holders=assembly.holders;self._body=assembly.body;self._signature=model.geometry_signature(p)
+                        return self._body
+                if exc.height is None:raise
+                # The editor owns the adjustment; no invisible changes to
+                # stored geometry or parameters, and no bypass of validation.
+                units=bool(self.units.currentIndex())
+                fmt=lambda n:length(n,units,'.3f')
+                message=(str(exc)+f'\n\nChange only AIO mounting post height from {fmt(p.post_h)} to {fmt(exc.height)}? '
+                         'Motor platforms, guard positions, AIO XY mounting axes remain unchanged. '
+                         'The adjusted frame will be fully rebuilt and checked again. '
+                         'Use longer compatible AIO screws if required.')
+                QtWidgets.QApplication.restoreOverrideCursor()
+                try:
+                    yes=QtWidgets.QMessageBox.question(self,'Resolve AIO clearance',message,QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No,QtWidgets.QMessageBox.No)
+                finally:QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+                if yes!=QtWidgets.QMessageBox.Yes:
+                    self.status.appendPlainText('FIX: '+str(exc));return None
+                self.widgets['post_h'].setValue(exc.height)
+                p.post_h=self.widgets['post_h'].value()
+                self.timer.stop();self.refresh()
+                assembly=build_assembly(p,self._frame_cache)  # Mandatory exact validation of revised geometry.
+                sig=model.geometry_signature(p)
+            self._assembly=assembly;self._holders=assembly.holders;self._body=assembly.body;self._signature=sig
+        return self._body
+    def load_fpv_combination(self,name):
+        try:self.set_values(fpv.with_combination(self.values(),name))
+        except Exception as exc:QtWidgets.QMessageBox.warning(self,'FPV hardware',str(exc))
+    def camera_workspace_changed(self,*_):
+        active=(self.tabs.currentWidget() is self.camera_view_category and
+                self.camera_view_category.currentWidget() is self.camera_view_page)
+        self.preview_panel.setVisible(not active)
+        if active and not self._loading:
+            try:self.camera_workspace.sync_parameters(self.values())
+            except Exception as exc:self.camera_workspace.invalidate(str(exc))
+        elif not active and not self._loading:self.fit_preview()
+    def camera_view_assembly(self):
+        p=self.values()
+        if p.canopy_style=='None':raise ValueError('Select a canopy before rendering the virtual camera view.')
+        if self.exact(p) is None:return None
+        return p,self._assembly
+    def calculate(self):
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            p=self.values();body=self.exact(p)
+            if body is None:return
+            self.refresh()
+            props=printed_mass_properties(body,self._holders,p.density)
+            if props.centre_mm is not None:
+                self.status.appendPlainText('Printed-solid CG (X, Y, Z): '+', '.join(length(x,bool(self.units.currentIndex()),'.2f') for x in props.centre_mm))
+            if self._assembly.battery_drop: self.status.appendPlainText(f'Battery holder lowered {self._assembly.battery_drop:.2f} mm for actual underside clearance. Check shared AIO screw length, mounting seat and print orientation.')
+            self.status.appendPlainText(f'Frame: {props.frame_g:.2f} g; accessories: {props.accessories_g:.2f} g; total: {props.total_g:.2f} g. '+('Above target mass.' if props.total_g>p.target_mass else 'Within target mass.')+' Slicer and actual print may differ.')
+        except Exception as exc:QtWidgets.QMessageBox.warning(self,'Whoop geometry',str(exc))
+        finally:QtWidgets.QApplication.restoreOverrideCursor()
+    def apply(self):
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            p=self.values();body=self.exact(p)
+            if body is None:return
+            if self._assembly.battery_drop:
+                QtWidgets.QApplication.restoreOverrideCursor()
+                try:
+                    answer=QtWidgets.QMessageBox.question(self,'Battery underside clearance',f'The current structure still interferes with the battery / holder arrangement. A downward offset of {self._assembly.battery_drop:.2f} mm is still required. Choose No to retain the compact arrangement and change the interfering links or battery dimensions. Choose Yes only if you want the lowered arrangement. The shared AIO axes remain unchanged; verify screw length and access.',QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No,QtWidgets.QMessageBox.No)
+                finally:QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+                if answer!=QtWidgets.QMessageBox.Yes:return
+            self.settings=doc.apply(p,self.settings,self._assembly)
+            from ..view import view_front
+            view_front();Gui.Selection.clearSelection();Gui.Selection.addSelection(self.settings);self.accept()
+        except Exception as exc:QtWidgets.QMessageBox.warning(self,'Whoop could not be built',str(exc))
+        finally:QtWidgets.QApplication.restoreOverrideCursor()
+
+_ACTIVE=None
+_OPENING=False
+def show_editor(settings=None):
+    global _ACTIVE,_OPENING
+    if _OPENING:return
+    if _ACTIVE is not None:_ACTIVE.raise_();_ACTIVE.activateWindow();return
+    _OPENING=True;dialog=None
+    try:
+        dialog=WhoopDialog(settings);_ACTIVE=dialog;_OPENING=False;return _exec(dialog)
+    except Exception as exc:QtWidgets.QMessageBox.warning(Gui.getMainWindow(),'RotorForge Whoop',str(exc))
+    finally:
+        _ACTIVE=None;_OPENING=False
+        if dialog is not None:dialog.timer.stop();dialog.deleteLater()
+
+def export_dialog(settings):
+    dialog=QtWidgets.QDialog(Gui.getMainWindow());dialog.setWindowTitle('Export Whoop');layout=QtWidgets.QVBoxLayout(dialog);layout.addWidget(_label('Export printable geometry. A screw-on holder is exported separately with its mounting face on the print bed; an integrated holder is included in the main body. Canopy is exported separately. Component references are excluded.'))
+    boxes=[]
+    for name in ('STEP solid','STL mesh','Whoop settings JSON'):
+        w=QtWidgets.QCheckBox(name);w.setChecked(True);layout.addWidget(w);boxes.append(w)
+    buttons=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel);buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);layout.addWidget(buttons)
+    if not _exec(dialog):return
+    choices=[w.isChecked() for w in boxes]
+    if not any(choices):return
+    destination=QtWidgets.QFileDialog.getExistingDirectory(Gui.getMainWindow(),'Choose Whoop export folder')
+    if destination:
+        folder=doc.export(settings,destination,*choices);QtWidgets.QMessageBox.information(Gui.getMainWindow(),'Whoop exported',str(folder))
+
+
+def hardware_dialog(settings):
+    p=doc.read(settings);dialog=QtWidgets.QDialog(Gui.getMainWindow());dialog.setWindowTitle('RotorForge — Whoop hardware references');layout=QtWidgets.QVBoxLayout(dialog)
+    layout.addWidget(_label('Switch between simple and detailed generic presentation models without regenerating the printable frame. References are excluded from mass and manufacturing exports.'))
+    fields={}
+    for key,label in (('references','Show component references'),*model.REFERENCE_FIELDS,('detail_fasteners','Shared AIO and motor fasteners')):
+        if key=='detail_camera' and p.canopy_style=='None':continue
+        if key=='detail_antenna' and (p.canopy_style=='None' or not p.canopy_antenna):continue
+        w=QtWidgets.QCheckBox(label);w.setChecked(getattr(p,key));w.setToolTip(FIELD_TIPS[key]);fields[key]=w;layout.addWidget(w)
+    choices={}
+    for key,label,options in (('prop_direction','Propeller rotation',model.PROP_DIRECTIONS),('aio_motor_connection','AIO motor connections',model.AIO_CONNECTIONS)):
+        layout.addWidget(_label(label));w=QtWidgets.QComboBox();w.addItems(list(options));w.setCurrentText(getattr(p,key));w.setToolTip(FIELD_TIPS[key]);layout.addWidget(w);choices[key]=w
+    buttons=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel);buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);layout.addWidget(buttons)
+    if _exec(dialog):
+        for key,w in fields.items():setattr(p,key,w.isChecked())
+        for key,w in choices.items():setattr(p,key,w.currentText())
+        doc.refresh_display_references(settings,p)

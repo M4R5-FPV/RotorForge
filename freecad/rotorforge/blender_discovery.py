@@ -201,6 +201,7 @@ def stage_flatpak_job(temp, payload, script):
     for name in ('render_blender.py','render_presets.py','render_quality.py'):
         shutil.copyfile(script.parent/name,temp/name)
     for key in ('texture','edge_texture'):
+        if not payload.get(key):continue  # Printed Whoop scenes have no carbon textures.
         src = Path(payload[key])
         dst = temp / (key + src.suffix)
         shutil.copyfile(src,dst)

@@ -1062,12 +1062,12 @@ class FrameDialog(QtWidgets.QDialog):
         self._startup_times = {}
         self.airflow = None
         self._inches = preferred_inches()
-        self.setWindowFlags(self.windowFlags() | QtCore.Qt.WindowMaximizeButtonHint)
+        self.setWindowFlags(self.windowFlags() | QtCore.Qt.WindowMaximizeButtonHint | QtCore.Qt.WindowMinimizeButtonHint | QtCore.Qt.WindowCloseButtonHint)
         self.settings = settings
         self._loaded_hardware_preferences = None
         self.controls = {}
         self.field_labels = {}
-        self.setWindowTitle("RotorForge — Drone Frame Editor — " + ("Edit frame" if settings else "New frame"))
+        self.setWindowTitle("RotorForge — Modular Frame Editor — " + ("Edit frame" if settings else "New frame"))
         self.resize(1100, 750)
         self.setMinimumSize(950, 650)
         outer = QtWidgets.QVBoxLayout(self)

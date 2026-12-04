@@ -22,6 +22,10 @@ from .blender_discovery import (find_blender, normalize_choice, launch_command,
 
 
 def visible_parts(settings):
+    from .whoop.document import is_whoop
+    if is_whoop(settings):
+        from .whoop.render_scene import visible_parts as whoop_parts
+        return whoop_parts(settings)
     from .document import component_objects
     from .hardware_refs import objects
     parts=list(component_objects(settings).items())+[(str(getattr(o,'HardwareRole',o.Name)),o) for o in objects(settings)]
@@ -29,6 +33,10 @@ def visible_parts(settings):
 
 
 def scene_payload(settings, parts, options):
+    from .whoop.document import is_whoop
+    if is_whoop(settings):
+        from .whoop.render_scene import scene_payload as whoop_payload
+        return whoop_payload(settings, parts, options)
     from .document import read_parameters
     from .geometry import carbon_roles
     from .appearance import (arm_texture_angle, carbon_texture_path, carbon_edge_texture_path,
@@ -446,8 +454,9 @@ class RenderDialog(QtWidgets.QDialog):
 class RenderCommand:
     def GetResources(self):return {'Pixmap':icon_path('render-studio.svg'),'MenuText':'Render Studio…','ToolTip':'Export high-resolution shaded or ray-traced product images'}
     def IsActive(self):return App.ActiveDocument is not None
-    def Activated(self):
+    def Activated(self, settings=None):
         from .document import find_parameters
         try:
-            settings=find_parameters(Gui.Selection.getSelection());dialog=RenderDialog(settings,Gui.getMainWindow());dialog.exec() if hasattr(dialog,'exec') else dialog.exec_()
+            if settings is None:settings=find_parameters(Gui.Selection.getSelection())
+            dialog=RenderDialog(settings,Gui.getMainWindow());dialog.exec() if hasattr(dialog,'exec') else dialog.exec_()
         except Exception as exc:QtWidgets.QMessageBox.warning(Gui.getMainWindow(),'RotorForge Render Studio',str(exc))
