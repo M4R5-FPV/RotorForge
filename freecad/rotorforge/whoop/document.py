@@ -75,7 +75,7 @@ def component_label(role,p):
             'WhoopBatteryHolder':'Battery holder — shared AIO mount','WhoopBatteryHolderFront':'Battery holder — front',
             'WhoopBatteryHolderRear':'Battery holder — rear','WhoopCanopy':'FPV camera canopy',
             'WhoopCamera':'FPV camera','WhoopAntenna':'VTX antenna','WhoopCameraScrews':'Camera mounting screws',
-            'WhoopAIOFasteners':'AIO mounting screws and nuts'}.get(role,role.removeprefix('Whoop'))
+            'WhoopAIOFasteners':'AIO / canopy screws' if model.top_fastening(p) else 'AIO mounting screws and nuts', 'WhoopHolderScrews':'Battery holder screws'}.get(role,role.removeprefix('Whoop'))
 
 
 def _legacy_visibility_source(role,existing):
@@ -263,12 +263,16 @@ def toggle_references(settings):
 
 def export(settings,destination,step=True,stl=True,json_file=True):
     from pathlib import Path
-    from datetime import datetime
-    import Part
-    folder=Path(destination)/('RotorForgeWhoop_'+datetime.now().strftime('%Y%m%d_%H%M%S_%f'))
-    folder.mkdir();body=components(settings).get('WhoopBody')
+    from ..export_naming import project_name
+    parts=components(settings)
+    body=parts.get('WhoopBody')
     if body is None or body.Shape.isNull():raise ValueError('No printable frame body found.')
-    for role,obj in components(settings).items():
+    folder=Path(destination)/project_name(settings.Document)
+    try:
+        folder.mkdir()
+    except FileExistsError:
+        raise ValueError(f'Export folder already exists: {folder}. Choose a different destination or move the existing export first. No files have been overwritten.') from None
+    for role,obj in parts.items():
         if not printable(role) or obj.Shape.isNull():continue
         shape=print_orientation(obj.Shape) if role.startswith('WhoopBatteryHolder') else obj.Shape
         if role=='WhoopCanopy':

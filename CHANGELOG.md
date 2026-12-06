@@ -1,6 +1,28 @@
+## v1.2.2 — Angled motor supports
+
+- Add independent angled-pair arrangement rotation around each motor centre, with mirrored motor orientation and unchanged screw positions. Existing projects retain zero pair rotation.
+
+- Add independently selectable 1–4 angled support pairs per motor; retain the original three-pair layout for existing projects. Check ruled motor support corner correspondence and use the owning motor for rim attachment.
+
+- Add colour-coded Whoop dimension and build feedback; retain exact CAD validation on demand. Reuse unchanged solid checks, previews and printed volumes / centre of gravity for repeated AUW calculations and material-density changes.
+- Improve detailed Whoop LiPo references with rounded wrapped cells, foil ends, contrasting label panels and a generic flush contact termination, within the original battery envelope.
+
+- Add rounded triangle, rounded square and smooth lobed motor pad outlines. Align angled support landings to the true duct radius and trim buried lower-rim ends without altering the exposed brace.
+
+- Separate upper and lower guard rim thickness and reinforcement height; taper the inlet/outlet flare independently of support attachment heights, and adapt guard previews, clearance checks and structural attachment radii to the resulting profile. Migrate shared rim settings from existing Whoop projects.
+
+- Add optional paired motor supports for three-hole motor mounting patterns in the Whoop Editor, with independent root and duct half-angles, adjustable root fillets and existing width, taper and vertical support controls. Keep the radial pattern as the default.
+
+## v1.2.1 — Whoop mounting options
+
+- Add selectable lower-rim or continuous curved outer-duct motor support attachment, sweeping from the motor pad below the duct and up its exterior, with adjustable external reinforcement height and depth. Zero height follows the full duct. The outer-wall brace attaches above the bottom rim, has a clean internal duct bore and includes curved motor-pad root fillets.
+- Add optional top-driven AIO and canopy screws into printed mounting posts, with adjustable blind pilot diameter and engagement. Preserve the existing through-screw and nut mounting method.
+- Retain all four canopy mounting positions with three-point AIO boards; detachable battery holders use independent underside screws in top-driven mode. Adapt hardware references, screw access, previews, tooltips and AUW quantities.
+
 ## v1.2.0 — Whoop Editor and modular frame workflow
 
 ### Whoop / Cinewhoop design
+- Select three or four AIO board attachment corners independently while preserving all four frame and canopy mounting axes. Adapt the generic PCB reference, canopy spacers, shared fastener references and AUW quantities to the selection.
 - Add an independent parametric editor for printed 65 mm to 3.5 inch frames with adjustable motor spacing, guard profiles, integrated rims, recessed motor platforms and three- or four-hole motor mounts.
 - Provide editable structural connections, curved and tapered supports, optional ribbing and reinforcement, AIO mounting geometry, and integrated or separate battery holders using shared AIO fasteners.
 - Provide sculpted and open structural camera canopies with four-point AIO attachment, adjustable camera position and tilt, side-screw retention and reinforced open-cage supports. Longitudinal camera adjustment retains the canopy outer profile.
@@ -11,7 +33,7 @@
 - Include a dedicated virtual FPV camera view for checking solid obstructions and propeller sweep, with adjustable optical settings.
 - Calculate printed solid mass, dry weight and all-up weight with editable component weights, automatic quantities and material density.
 - Provide white-background 2D views, metric/inch controls, setting-specific tooltips and on-demand exact geometry validation. Reuse unchanged geometry and calculations to reduce editor and preview latency.
-- Save editable Whoop projects and JSON settings independently of modular designs. Export printable frame, canopy and separate battery holder as STEP and/or STL without hardware references.
+- Save editable Whoop projects and JSON settings independently of modular designs. Export printable frame, canopy and separate battery holder as STEP and/or STL without hardware references. Name the Whoop export folder after the FreeCAD project, without a timestamp.
 - Enable Render Studio for Whoop assemblies, including FreeCAD Quick Render and Blender Studio Render, using visible components and their individual face colours.
 
 ### Documentation

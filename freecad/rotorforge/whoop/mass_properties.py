@@ -34,6 +34,31 @@ def printed_mass_properties(body, holders, density):
                        total_volume * factor, centre)
 
 
+class PrintedGeometry(NamedTuple):
+    frame_mm3: float
+    canopy_mm3: float
+    holder_mm3: float
+    centre_mm: Optional[tuple]
+
+    def masses(self,density):
+        factor=density/1000
+        return tuple(v*factor for v in self[:3])
+
+
+def printed_geometry(body,holders):
+    """One traversal of validated solids; cache unscaled volume and CG."""
+    totals=[0.,0.,0.];weighted=[0.,0.,0.]
+    for index,shape in [(0,body)]+[(1 if k=='WhoopCanopy' else 2,s) for k,s in holders.items()]:
+        for solid in shape.Solids:
+            v=solid.Volume
+            if v<=0:continue
+            totals[index]+=v
+            c=solid.CenterOfMass
+            for i,axis in enumerate(('x','y','z')):weighted[i]+=v*getattr(c,axis)
+    total=math.fsum(totals)
+    return PrintedGeometry(*totals,tuple(w/total for w in weighted) if total>0 else None)
+
+
 class EquippedMass(NamedTuple):
     frame_g: Optional[float]
     canopy_g: Optional[float]
@@ -66,11 +91,16 @@ def equipped_mass_properties(p, body=None, holders=None, *, printed_masses=None)
     """
     from . import parameters as model
     n=len(model.motors(p));camera=p.canopy_style!='None'
+    top=model.top_fastening(p)
     entries=(('Motors',n,p.mass_motor),('Propellers',n,p.mass_prop),
              ('AIO',1,p.mass_aio),('Camera',int(camera),p.mass_camera),
              ('Separate VTX',1,p.mass_vtx),
              ('Motor screws',sum(len(model.holes(p,key)) for key in model.motors(p)),p.mass_motor_screw),
-             ('AIO fastener sets',len(model.posts(p)),p.mass_aio_fastener),
+             ('AIO fastener sets',0 if top else len(model.aio_posts(p)),p.mass_aio_fastener),
+             ('Canopy / holder-only fasteners',0 if top else len(model.shared_fastener_posts(p))-len(model.aio_posts(p)),p.mass_canopy_fastener),
+             ('Top AIO screw and grommet',len(model.aio_posts(p)) if top else 0,p.mass_top_aio),
+             ('Top canopy-only screw',len(model.top_fastener_posts(p))-len(model.aio_posts(p)) if top else 0,p.mass_top_canopy),
+             ('Separate holder screws',len(model.battery_mounts(p)) if model.separate_holder_screws(p) else 0,p.mass_holder_screw),
              ('Camera screws',2*int(camera),p.mass_camera_screw),
              ('Other / wiring',1,p.mass_other))
     equipment=math.fsum(count*mass for _,count,mass in entries)

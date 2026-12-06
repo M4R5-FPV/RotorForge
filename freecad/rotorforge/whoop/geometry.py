@@ -1,5 +1,7 @@
 """Exact FreeCAD solids for a printed unibody. No modular geometry imports."""
 import math
+from contextvars import ContextVar
+from collections import OrderedDict
 from dataclasses import replace, dataclass
 from . import parameters as model
 
@@ -28,15 +30,41 @@ def fuse(shapes):
     return refined(out)
 
 
+_shape_checks=ContextVar('whoop_shape_checks',default=None)
+
+
+def _cached_check(shape,kind,fn):
+    """Reuse a property of the identical, unchanged BRep during a single build.
+
+    Boolean results are new shapes. Hold the original object to prevent id
+    reuse; cap the cache to avoid retaining a large construction history.
+    """
+    cache=_shape_checks.get()
+    if cache is None:return fn(shape)
+    key=(id(shape),kind)
+    if key in cache:
+        cache.move_to_end(key)
+        return cache[key][1]
+    value=fn(shape);cache[key]=(shape,value)
+    if len(cache)>256:cache.popitem(last=False)
+    return value
+
+
+def _shape_valid(shape):return _cached_check(shape,'valid',lambda s:s.isValid())
+def _shape_volume(shape):return _cached_check(shape,'volume',lambda s:s.Volume)
+def _shape_bounds(shape):return _cached_check(shape,'bounds',lambda s:s.BoundBox)
+
+
 def refined(shape):
     """Keep valid input if Open Cascade's refinement creates bad topology."""
+    if shape.isNull():return shape
     try:
         clean=shape.removeSplitter()
-        if clean.isValid():return clean
-        if shape.isValid():return shape
+        if _shape_valid(clean):return clean
+        if _shape_valid(shape):return shape
         return clean
     except Exception:
-        if shape.isValid():return shape
+        if _shape_valid(shape):return shape
         raise
 
 
@@ -64,14 +92,14 @@ def relieve_guard(p,shape):
 
 
 def _valid_solid(shape):
-    return not shape.isNull() and shape.isValid() and len(shape.Solids)==1 and shape.Volume>0
+    return not shape.isNull() and _shape_valid(shape) and len(shape.Solids)==1 and _shape_volume(shape)>0
 
 
 def _clash(a,b):
     # Strictly separated bounding boxes cannot have a positive intersection
     # volume. Keep near-contact cases on the original exact Boolean path.
     try:
-        aa,bb=a.BoundBox,b.BoundBox
+        aa,bb=_shape_bounds(a),_shape_bounds(b)
         if any(getattr(aa,axis+'Max')+1e-5<getattr(bb,axis+'Min') or
                getattr(bb,axis+'Max')+1e-5<getattr(aa,axis+'Min') for axis in 'XYZ'):
             return 0.
@@ -117,7 +145,7 @@ def _battery_holder(p, drop=0., body=None, integrated=False):
     # Bore each holder before integration. Coincident face-only unions
     # and long motor cutters across unrelated holder geometry are avoided.
     cuts=[cylinder(x,y,floor-.2,p.post_hole/2,-floor+.5) for x,y in model.battery_mounts(p).values()]
-    shape=refined(shape.cut(fuse(cuts)))
+    if not (model.top_fastening(p) and integrated):shape=refined(shape.cut(fuse(cuts)))
     if not _valid_solid(shape):raise ValueError('Battery holder geometry is invalid or disconnected. Check band spacing, wall thickness and AIO mounting tab diameter.')
     return shape
 
@@ -229,6 +257,249 @@ def _straight_smooth_beam(p,beam,sections,uniform=False):
     return refined(side.common(plan))
 
 
+def _duct_bore(p,x,y,inner=0.,start_z=None,margin=0.):
+    """Exact revolved air passage, bounded by the original guard profile."""
+    V,P=_api();profile=model.guard_profile(p)
+    lo=profile[0][0] if start_z is None else max(profile[0][0],start_z)
+    hi=profile[-1][0]
+    stations=[(lo,*model.guard_radii_at(p,lo))]+[row for row in profile if row[0]>lo]
+    pts=[V(x+inner,y,lo)]+[V(x+ri+margin,y,z) for z,ri,_ in stations]+[V(x+inner,y,hi),V(x+inner,y,lo)]
+    return P.Face(P.makePolygon(pts)).revolve(V(x,y,0),V(0,0,1),360)
+
+
+def _recessed_outer_guard_shields(p):
+    """Protect the original inside skin before fusing any non-guard parts.
+
+    Extend the cutter axially beyond the top, and just below the lower rim,
+    so that support caps cannot leave coincident faces on the bore or rim.
+    The intact guard fills the sacrificial radial allowance afterwards.
+    """
+    V,P=_api();profile=guard_profile(p)
+    allowance=min(.16,p.wall*.30)
+    zlo,ri0,_=profile[0];zhi,ri1,_=profile[-1]
+    result=[]
+    for x,y in model.motors(p).values():
+        rows=[(zlo-.025,ri0+allowance)]+[(z,ri+allowance) for z,ri,_ in profile]+[(zhi+.04,ri1+allowance)]
+        pts=[V(x,y,rows[0][0])]+[V(x+r,y,z) for z,r in rows]+[V(x,y,rows[-1][0]),V(x,y,rows[0][0])]
+        result.append(P.Face(P.makePolygon(pts)).revolve(V(x,y,0),V(0,0,1),360))
+    return result
+
+
+def _clip_to_guard_shields(shape,shields,label):
+    """Clip components individually, never the analytic guard itself."""
+    for tool in shields:
+        bb=_shape_bounds(shape);cb=_shape_bounds(tool)
+        if (bb.XMax<=cb.XMin or bb.XMin>=cb.XMax or bb.YMax<=cb.YMin or bb.YMin>=cb.YMax or bb.ZMax<=cb.ZMin or bb.ZMin>=cb.ZMax):continue
+        try:
+            cut=shape.cut(tool)
+            if cut.isNull():raise ValueError('empty result')
+            cut=refined(cut)
+            if not _valid_solid(cut):raise ValueError('disconnected or invalid result')
+        except Exception as exc:
+            raise ValueError(f'{label}: duct inner-wall clearance would remove or disconnect this part. Check support or link dimensions ({exc}).') from exc
+        shape=cut
+    return shape
+
+
+def _clean_exterior_ducts(p,body):
+    """Restore the full inner wall after every structural member is fused.
+
+    Recessed pads and supports belong below the duct. For non-recessed
+    builds preserve intentionally raised spokes and only clear above them.
+    No material outside the specified inner radius is removed.
+    """
+    lo=model.guard_bottom(p);hi=lo+p.guard_height
+    if model.underside_joint(p):return body  # intact guards and pre-trimmed structural components
+    else:
+        tops=[model.pad_bottom(p)+p.motor_pad_h+(p.motor_tab_h if p.motor_tabs else 0.)]
+        for beam,z1,z2,h2 in model.beam_specs(p):
+            tops.append(max(z1+beam[5],z2+h2)+(p.rib_h if beam[-1] else 0.))
+        start=max(lo,*tops)
+    if start>=hi-1e-6:return body
+    # Rebuild the inner surface from the original analytic guard, instead
+    # of cutting exactly on a coincident cylindrical/conical face. Remove
+    # a small sacrificial skin, then restore it with positive-volume overlap.
+    # This leaves the specified guard diameter and wall thickness unchanged.
+    margin=min(.04,p.wall*.12)
+    bores=[_duct_bore(p,x,y,start_z=start,margin=margin) for x,y in model.motors(p).values()]
+    V,P=_api()
+    result=refined(body.cut(P.makeCompound(bores)))
+    if result.isNull() or not _shape_valid(result):
+        raise ValueError('Cleaning the duct openings produced invalid topology.')
+    # Retain AIO relief and the original inner/outer flare surfaces.
+    rings=[]
+    for x,y in model.motors(p).values():
+        skin=relieve_guard(p,guard(p,x,y)).common(_duct_bore(p,x,y,start_z=start,margin=2*margin))
+        if not skin.isNull() and skin.Volume>1e-8:rings.append(skin)
+    result=fuse([result]+rings)
+    if not _valid_solid(result):
+        raise ValueError('Cleaning the duct openings would disconnect the frame. Check structural link attachment and duct dimensions.')
+    return result
+
+
+def _trim_exterior_cap(p,beam,shape,sections):
+    """Trim the tangential rectangular stem to the true radial envelope.
+
+    At the top the cap is buried in the duct rather than sticking out at
+    its corners. Below the guard preserve the original curved brace.
+    """
+    V,P=_api();x,y=model.support_motor_center(p,beam);lo=model.guard_bottom(p)
+    height=p.support_outer_height or p.guard_height
+    hi=lo+height;taper=min(.7,height*.35)
+    # The radial cap is tapered to zero outside the ring. At the final
+    # station a small overlap is kept entirely inside the original wall.
+    rows=[]
+    for face in sections[26:]:
+        z=face[0][2]
+        if z<lo-1e-8:continue
+        ri,ro=model.guard_radii_at(p,z)
+        center=tuple((face[0][i]+face[1][i])/2 for i in range(3))
+        rad=math.hypot(center[0]-x,center[1]-y)
+        fade=max(0.,min(1.,(hi-z)/max(taper,1e-8)))
+        # Preserve the existing shoulder profile but make the terminal
+        # radial section follow the round duct instead of a flat chord.
+        cap=rad+min(.06,p.wall*.12)*fade
+        if fade<1.:
+            cap=min(cap,ro+(max(.0,rad-ro)-min(.04,(ro-ri)*.12)*(1.-fade)))
+        rows.append((z,cap))
+    if not rows:return shape
+    # Keep the entire lower brace. A step at lo is safe: the envelope there
+    # already contains the full support section apart from its outer corners.
+    bb=_shape_bounds(shape)
+    far=max(math.hypot(xx-x,yy-y) for xx in (bb.XMin,bb.XMax) for yy in (bb.YMin,bb.YMax))+1.
+    first_z,first_r=rows[0];last_z,last_r=rows[-1]
+    pts=[V(x,y,bb.ZMin-1),V(x+far,y,bb.ZMin-1),V(x+far,y,first_z),V(x+first_r,y,first_z)]
+    pts.extend(V(x+r,y,z) for z,r in rows[1:])
+    pts.extend([V(x+last_r,y,last_z+.1),V(x,y,last_z+.1),pts[0]])
+    envelope=P.Face(P.makePolygon(pts)).revolve(V(x,y,0),V(0,0,1),360)
+    out=refined(shape.common(envelope))
+    if not _valid_solid(out):raise ValueError('Exterior brace radial cap could not form a connected solid.')
+    return out
+
+
+def _ordered_support_loft(profiles):
+    """Build a ruled support with fixed corner correspondence.
+
+    A generic loft is allowed to rotate/reverse wire correspondence when
+    its section orientations change. Motor supports already supply four
+    consistently indexed corners, so explicitly connect those edges.
+    Non-planar panels are bilinear ruled patches (not triangulated facets).
+    """
+    V,P=_api()
+    rows=[]
+    for row in profiles:
+        if not rows or max(math.dist(a,b) for a,b in zip(rows[-1],row))>1e-8:
+            rows.append(row)
+    if len(rows)<2:raise ValueError('Motor support has fewer than two distinct sections.')
+    # Fast path: ordinary ruled lofts are usually correct. Verify every
+    # longitudinal corner connection before accepting the kernel result.
+    # Only use the explicitly sewn panels if correspondence is wrong.
+    def key(q):return tuple(round(float(c),6) for c in q)
+    def edge_key(a,b):return tuple(sorted((key(a),key(b))))
+    expected={edge_key(a,b) for prev,nxt in zip(rows,rows[1:])
+              for a,b in zip(prev,nxt) if math.dist(a,b)>1e-7}
+    rows=[[V(*q) for q in row] for row in rows]
+    try:
+        candidate=P.makeLoft([P.makePolygon(row+[row[0]]) for row in rows],True,True)
+        if _valid_solid(candidate):
+            actual=set()
+            for edge in candidate.Edges:
+                vs=edge.Vertexes
+                if len(vs)!=2:continue
+                a,b=(v.Point for v in vs)
+                actual.add(edge_key((a.x,a.y,a.z),(b.x,b.y,b.z)))
+            if expected<=actual:return candidate
+    except Exception:
+        pass  # construct the exact ordered panels below
+    faces=[]
+    def face(points):
+        pts=[]
+        for v in points:
+            if not any((v-u).Length<=1e-8 for u in pts):pts.append(v)
+        if len(pts)<3:return
+        if len(pts)==3:
+            if (pts[1]-pts[0]).cross(pts[2]-pts[0]).Length<=1e-10:return
+            faces.append(P.Face(P.makePolygon(pts+[pts[0]])));return
+        a,b,c,d=pts
+        normal=(b-a).cross(c-a)
+        if normal.Length>1e-10 and abs(normal.dot(d-a))/normal.Length<=1e-8:
+            faces.append(P.Face(P.makePolygon(pts+[pts[0]])));return
+        # First surface parameter advances along the support; the second
+        # runs along the corresponding section edge. No wire reordering.
+        surf=P.BSplineSurface()
+        surf.buildFromPolesMultsKnots([[a,d],[b,c]],[2,2],[2,2],
+                                    [0.,1.],[0.,1.],False,False,1,1)
+        faces.append(surf.toShape())
+    face(rows[0]);face(rows[-1][::-1])
+    for prev,nxt in zip(rows,rows[1:]):
+        for j in range(4):
+            k=(j+1)%4
+            face([prev[j],nxt[j],nxt[k],prev[k]])
+    result=P.makeSolid(P.makeShell(faces))
+    if result.Volume<0:result.reverse()
+    if not _valid_solid(result):
+        raise ValueError('Motor support sections cannot form one valid solid. Check sweep, support width and attachment height.')
+    return result
+
+
+def outer_support_brace(p,beam,rib=False):
+    V,P=_api();sections=model.outer_support_sections(p,beam,rib)
+    widths=[math.dist(f[0],f[1]) for f in sections]
+    if not rib and not model.paired_support(p) and p.smooth_struts and abs(beam[4])<1e-8 and max(widths)-min(widths)<1e-8:
+        low=[V(*f[0]) for f in sections];high=[V(*f[3]) for f in sections]
+        # A continuous exterior spline from the motor landing through the
+        # shoulder blend avoids a visible seam/facet at the bottom rim.
+        blend_top=model.outer_support_blend_top(p,p.support_end_h if p.support_taper else beam[5])
+        blend_i=min(range(26,len(low)),key=lambda i:abs(low[i].z-blend_top))
+        edges=[P.makeLine(low[0],low[1]),_smooth_edge(low[1:blend_i+1])]
+        edges.extend(P.makeLine(x,y) for x,y in zip(low[blend_i:],low[blend_i+1:]))
+        edges.append(P.makeLine(low[-1],high[-1]))
+        edges.extend(P.makeLine(high[i],high[i-1]) for i in range(len(high)-1,25,-1))
+        edges.extend([_smooth_edge(high[1:26][::-1]),P.makeLine(high[1],high[0]),P.makeLine(high[0],low[0])])
+        shape=P.Face(P.Wire(edges)).extrude(V(*[sections[0][1][i]-sections[0][0][i] for i in range(3)]))
+    else:
+        shape=_ordered_support_loft(sections)
+    if not _valid_solid(shape):raise ValueError('Outer motor brace could not form a valid solid. Check brace thickness, sweep and duct dimensions.')
+    if not rib and not model.paired_support(p):shape=_trim_exterior_cap(p,beam,shape,sections)
+    # Use the actual revolved duct bore, including inlet/outlet flare.
+    # This is deliberately limited to the duct height: the spoke beneath
+    # the duct is required and must not be clipped out of the prop throat.
+    x,y=model.support_motor_center(p,beam)
+    profile=model.guard_profile(p)
+    # Flat platforms can lie inside the duct height, so preserve the
+    # intentional inboard spoke. Clean a band along the inner wall only.
+    inner=max(0.,min(ri for _,ri,_ in profile)-max(2.,p.support_h,p.support_outer_depth)) if model.pad_bottom(p)+p.motor_pad_h>=profile[0][0] else 0.
+    if not model.underside_joint(p):
+        bore=_duct_bore(p,x,y,inner=inner,margin=min(.025,p.wall*.08))
+        shape=refined(shape.cut(bore))
+        if not _valid_solid(shape):raise ValueError('Outer motor brace cannot retain a connected shape outside the duct bore.')
+    # Relieve only this brace if the taller exterior stem meets the PCB.
+    if shape.BoundBox.ZMax>p.post_h-.025 and shape.BoundBox.ZMin<p.post_h+p.aio_h+.025:
+        pcb=prism(model.board_corners(p,.025),p.post_h-.025,p.aio_h+.05)
+        if _clash(shape,pcb)>1e-8:
+            candidate=refined(shape.cut(pcb))
+            if not _valid_solid(candidate):raise ValueError('AIO clearance would disconnect the exterior motor brace.')
+            shape=candidate
+    return refined(shape)
+
+
+def outer_pad_fillets(p,beam):
+    # Exact circular plan fillets, extruded only to the brace landing height.
+    V,P=_api();z=model.pad_bottom(p);h=min(beam[5],p.motor_pad_h)
+    for arc,tail in model.outer_root_fillets(p,beam):
+        v=[V(x,y,z) for x,y in arc];t=[V(x,y,z) for x,y in tail]
+        # FreeCAD Arc provides a true circular edge. The polyline fallback
+        # supports lightweight geometry adapters used by off-platform tests.
+        if hasattr(P,'Arc'):
+            edges=[P.Arc(v[0],v[len(v)//2],v[-1]).toShape()]
+        else:edges=[P.makeLine(a,b) for a,b in zip(v,v[1:])]
+        pts=[v[-1]]+t+[v[0]]
+        edges.extend(P.makeLine(a,b) for a,b in zip(pts,pts[1:]))
+        shape=P.Face(P.Wire(edges)).extrude(V(0,0,h))
+        if not _valid_solid(shape):raise ValueError('Motor pad root fillet could not form a valid solid.')
+        yield shape
+
+
 def _fit_uniform_rim(p,beam,shape):
     """Trim only the concealed penetration above the lower rim plane.
 
@@ -236,10 +507,10 @@ def _fit_uniform_rim(p,beam,shape):
     full-size support is thicker than the ring, the portion below the ring
     retains its selected section and the excess inside the guard is removed.
     """
-    bb=shape.BoundBox;lo=model.guard_bottom(p)
+    bb=_shape_bounds(shape);lo=model.guard_bottom(p)
     if bb.ZMax<=lo+1e-8:return shape
     upper=box(bb.XMin-.1,bb.YMin-.1,lo,bb.XLength+.2,bb.YLength+.2,bb.ZMax-lo+.1)
-    ring=guard(p,*beam[0])
+    ring=guard(p,*model.support_motor_center(p,beam))
     excess=upper.cut(ring)
     if _clash(shape,excess)<=1e-7:return shape
     result=refined(shape.cut(excess))
@@ -247,9 +518,28 @@ def _fit_uniform_rim(p,beam,shape):
     return result
 
 
+def _fit_paired_rim(p,beam,shape):
+    """Keep the angled spoke landing inside the actual lower rim, with buried faces."""
+    bb=_shape_bounds(shape);lo=model.guard_bottom(p);hi=lo+p.guard_height
+    if bb.ZMax<=lo+1e-8:return shape
+    V,P=_api();x,y=model.support_motor_center(p,beam)
+    prof=model.guard_profile(p);margin=min(.025,p.wall*.08)
+    inside=[V(x+ri+margin,y,z) for z,ri,ro in prof]
+    outside=[V(x+ro-margin,y,z) for z,ri,ro in reversed(prof)]
+    points=inside+outside;points.append(points[0])
+    ring=P.Face(P.makePolygon(points)).revolve(V(x,y,0),V(0,0,1),360)
+    upper=box(bb.XMin-.1,bb.YMin-.1,lo,bb.XLength+.2,bb.YLength+.2,max(bb.ZMax,hi)-lo+.1)
+    out=refined(shape.cut(upper.cut(ring)))
+    if not _valid_solid(out):raise ValueError('Angled motor support cannot form a connected lower-rim landing. Check support height, width and guard thickness.')
+    if _clash(out,ring)<=1e-8:raise ValueError('Angled motor support does not overlap its lower-rim landing.')
+    return out
+
+
 def raised_beam(p,beam,z1,z2,h2,rib=False):
     V,P=_api();wires=[]
-    uniform=model.uniform_recessed_spoke(p,beam,z1,z2,h2)
+    is_pair=model.paired_support(p) and beam in model.support_beams(p)
+    uniform=model.uniform_recessed_spoke(p,beam,z1,z2,h2) and not is_pair
+    pair_rim=is_pair and model.underside_ends(p,beam,z1,z2,h2)[1]
     profiles=model.underside_profiles(p,beam,z1,z2,h2,rib)
     if not profiles:
         stations=list(model.beam_sections(p,beam,z1,z2,h2))
@@ -271,13 +561,17 @@ def raised_beam(p,beam,z1,z2,h2,rib=False):
                 w=min(w,p.rib_width);z=z+h-.05;h=model.rib_extra_height(p,beam,z1,z2,h2,st)+.05
             profiles.append(((x+ox*w/2,y+oy*w/2,z),(x-ox*w/2,y-oy*w/2,z),
                              (x-ox*w/2,y-oy*w/2,z+h),(x+ox*w/2,y+oy*w/2,z+h)))
-    if p.structure_profile=='Curved' and p.smooth_struts and abs(beam[4])<1e-8:
+    if p.structure_profile=='Curved' and p.smooth_struts and abs(beam[4])<1e-8 and not is_pair:
         result=_straight_smooth_beam(p,beam,profiles,uniform=uniform)
         if not _valid_solid(result):raise ValueError('Smooth strut could not form a valid solid. Check support dimensions or disable Smooth curved strut surfaces in Layout.')
         return _fit_uniform_rim(p,beam,result) if uniform else result
-    for face in profiles:
-        points=[V(*pt) for pt in face];wires.append(P.makePolygon(points+[points[0]]))
-    result=P.makeLoft(wires,True,True)
+    if beam in model.support_beams(p):
+        result=_ordered_support_loft(profiles)
+    else:
+        for face in profiles:
+            points=[V(*pt) for pt in face];wires.append(P.makePolygon(points+[points[0]]))
+        result=P.makeLoft(wires,True,True)
+    if pair_rim:return _fit_paired_rim(p,beam,result)
     return _fit_uniform_rim(p,beam,result) if uniform else result
 
 
@@ -350,7 +644,9 @@ def _build_frame_assembly(p):
     errors,_=model.validate(p)
     if errors:raise ValueError('\n'.join(errors))
     ms=model.motors(p);ps=model.posts(p)
-    pieces=[relieve_guard(p,guard(p,x,y)) for x,y in ms.values()]
+    guards=[relieve_guard(p,guard(p,x,y)) for x,y in ms.values()]
+    shields=_recessed_outer_guard_shields(p) if model.outer_support(p) and model.underside_joint(p) else []
+    pieces=[]
     # Keep struts out of the flat motor seating face and screw-head face.
     # The pads themselves and optional tabs/feet are added after trimming.
     base=model.pad_bottom(p);seat=base+p.motor_pad_h
@@ -361,16 +657,28 @@ def _build_frame_assembly(p):
         pad_clearances.extend((cylinder(x,y,seat,p.motor_pad_d/2,zhi-seat),
                                cylinder(x,y,zlo,p.motor_pad_d/2,base-zlo)))
     def add_strut(shape):
-        bb=shape.BoundBox
+        bb=_shape_bounds(shape)
         for cutter in pad_clearances:
-            cb=cutter.BoundBox
+            cb=_shape_bounds(cutter)
             if (bb.XMax<=cb.XMin+1e-7 or bb.XMin>=cb.XMax-1e-7 or
                 bb.YMax<=cb.YMin+1e-7 or bb.YMin>=cb.YMax-1e-7 or
                 bb.ZMax<=cb.ZMin+1e-7 or bb.ZMin>=cb.ZMax-1e-7):continue
             if _clash(shape,cutter)>1e-7:shape=refined(shape.cut(cutter))
-        if not shape.isNull() and shape.Volume>1e-8:pieces.append(shape)
-    for beam,z1,z2,h2 in model.beam_specs(p):
+        if not shape.isNull() and _shape_volume(shape)>1e-8:pieces.append(shape)
+    for i,(beam,z1,z2,h2) in enumerate(model.beam_specs(p)):
         a,b,w1,w2,bend,h,rib=beam
+        outside=model.outer_support(p) and i<len(ms)*model.supports_per_motor(p)
+        if outside:
+            try:
+                add_strut(outer_support_brace(p,beam))
+                for blend in outer_pad_fillets(p,beam):add_strut(blend)
+                if rib and p.rib_width>0 and p.rib_h>0:add_strut(outer_support_brace(p,beam,True))
+            except Exception as exc:
+                motor=list(ms)[i//model.supports_per_motor(p)]
+                raise ValueError(f'{motor} exterior support {i%model.supports_per_motor(p)+1}: could not construct the selected brace (height {p.support_outer_height:g} mm, depth {p.support_outer_depth:g} mm). {exc}') from exc
+            continue
+        if model.paired_support(p) and i<len(ms)*model.supports_per_motor(p):
+            for blend in outer_pad_fillets(p,beam):add_strut(blend)
         if p.structure_profile=='Flat':
             add_strut(prism(model.beam_polygon(a,b,w1,w2,bend),0,h))
             if rib and p.rib_width>0 and p.rib_h>0:
@@ -395,8 +703,11 @@ def _build_frame_assembly(p):
                 foot=foot.cut(cylinder(x+dx,y+dy,base-p.motor_foot_h-.1,radius,p.motor_foot_h+.2))
                 pieces.append(foot)
     cuts=[]
-    body=fuse(pieces)
+    if shields:
+        pieces=[_clip_to_guard_shields(shape,shields,'Frame structural component') for shape in pieces]
+    body=fuse(guards+pieces)
     for label,panel in infill_parts(p):
+        if shields:panel=_clip_to_guard_shields(panel,shields,label)
         if _clash(body,panel)<=1e-7:raise ValueError(f'{label} reinforcement panel does not overlap the structure. Adjust panel Z or add connecting braces.')
         candidate=fuse([body,panel])
         if not _valid_solid(candidate):raise ValueError(f'{label} reinforcement panel cannot form one valid frame solid.')
@@ -413,8 +724,18 @@ def _build_frame_assembly(p):
     if any(getattr(p,k) for k,_ in model.INFILL_FIELDS):
         bottom=min(bottom,p.fill_z-.1)
     aio_bottom=bottom
-    for x,y in ps.values():cuts.append(cylinder(x,y,aio_bottom,p.post_hole/2,max(p.post_h,p.fill_z+p.fill_h if any(getattr(p,k) for k,_ in model.INFILL_FIELDS) else p.post_h)-aio_bottom+.1))
+    for x,y in ps.values():
+        if model.top_fastening(p):
+            # Keep a solid web between opposed pilots; no nut or lower
+            # through hole is needed for the AIO/canopy stack.
+            top=max(p.post_h,p.fill_z+p.fill_h if any(getattr(p,k) for k,_ in model.INFILL_FIELDS) else p.post_h)
+            cuts.append(cylinder(x,y,p.post_h-p.post_top_depth,p.post_pilot_d/2,top-p.post_h+p.post_top_depth+.1))
+            if model.separate_holder_screws(p):
+                cuts.append(cylinder(x,y,aio_bottom,p.post_pilot_d/2,p.post_bottom_depth-aio_bottom))
+        else:
+            cuts.append(cylinder(x,y,aio_bottom,p.post_hole/2,max(p.post_h,p.fill_z+p.fill_h if any(getattr(p,k) for k,_ in model.INFILL_FIELDS) else p.post_h)-aio_bottom+.1))
     if cuts:body=refined(body.cut(fuse(cuts)))
+    if model.outer_support(p):body=_clean_exterior_ducts(p,body)
     if not _valid_solid(body):
         detail='invalid topology' if len(body.Solids)==1 else f'{len(body.Solids)} disconnected solids'
         raise ValueError(f'Main frame (without battery holder) has {detail}. Check structural links and guard flares.')
@@ -453,7 +774,9 @@ def _build_frame_assembly(p):
     if _clash(body,refs['WhoopBattery'])>1e-5:
         raise ValueError('Battery intersects the main frame even after underside clearance adjustment.')
     if integrated:
+        if shields:holder=_clip_to_guard_shields(holder,shields,'Integrated battery holder')
         combined=fuse([body,holder])
+        if model.outer_support(p):combined=_clean_exterior_ducts(p,combined)
         if not _valid_solid(combined):
             # Refine after the two independently valid parts have been
             # fused. Never return an invalid or disconnected result.
@@ -487,8 +810,11 @@ class FrameCache:
 
 
 def build_assembly(p,frame_cache=None):
-    with model.evaluation_scope(p):
-        return _build_assembly(p,frame_cache)
+    token=_shape_checks.set(OrderedDict())
+    try:
+        with model.evaluation_scope(p):
+            return _build_assembly(p,frame_cache)
+    finally:_shape_checks.reset(token)
 
 
 def _build_assembly(p,frame_cache):

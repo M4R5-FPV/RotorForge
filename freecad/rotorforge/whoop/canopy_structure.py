@@ -10,7 +10,9 @@ def seat(p): return spacer_base(p)+p.canopy_gap
 
 def spacer_radius(p): return min(p.canopy_tab_d/2,max(p.post_hole/2+.4,p.post_d/2))
 
-def mounting_spacer(p,x,y): return g.cylinder(x,y,spacer_base(p),spacer_radius(p),p.canopy_gap+.15)
+def mounting_spacer(p,x,y):
+    z=m.canopy_spacer_base(p,x,y)
+    return g.cylinder(x,y,z,spacer_radius(p),p.canopy_gap+.15+(p.aio_h if z==p.post_h else 0))
 
 def point(p,x,y,z):
     a=math.radians(p.camera_tilt); c=math.cos(a); s=math.sin(a)
@@ -99,6 +101,9 @@ def aio_access(p,x,y,top,*,cut=False):
     Other fasteners (and all open cage fasteners) keep vertical access.
     """
     land=seat(p)+p.canopy_tab_h
+    if m.top_fastening(p):
+        # Vertical insertion path for the actual head and screwdriver.
+        return g.cylinder(x,y,land,p.post_hole*.86+(.22 if cut else .12),max(1,top-land+.5))
     rear=min(v for u,v in mount_points(p).values())
     if p.canopy_style==m.SCULPTED_CANOPY and abs(y-rear)<1e-6:
         # Match the nut envelope used by references.build, with a small
@@ -116,7 +121,8 @@ def finish(p,upper,foundation,insert,thickness):
         upper=g.refined(upper.cut(aio_access(p,x,y,upper.BoundBox.ZMax+1,cut=True)))
     out=g.fuse([foundation]+list(upper.Solids))
     for x,y in mount_points(p).values():
-        out=g.refined(out.cut(g.cylinder(x,y,spacer_base(p)-.2,p.post_hole/2,land-spacer_base(p)+.4)))
+        z=m.canopy_spacer_base(p,x,y)
+        out=g.refined(out.cut(g.cylinder(x,y,z-.2,p.post_hole/2,land-z+.4)))
     # Flat bearing surfaces near the camera and coaxial driver clearances.
     # The through-hole is cut from each inner face; larger external clearance
     # begins only outside the screw-bearing wall, never through its seat.

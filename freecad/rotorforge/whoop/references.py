@@ -10,6 +10,81 @@ COLORS.update({'WhoopAntenna':(.12,.14,.17),'WhoopAntennaSleeve':(.23,.25,.28),
                'WhoopAntennaWhip':(.45,.46,.48),'WhoopAntennaTip':(.13,.15,.17)})
 
 
+# Generic pouch pack materials, deliberately not tied to a battery brand.
+COLORS.update({'WhoopBatteryWrap':(.09,.19,.32),'WhoopBatteryFoil':(.66,.69,.73),
+               'WhoopBatteryLabel':(.86,.88,.90),
+               'WhoopBatteryAccent':(.10,.60,.68),'WhoopBatteryConnector':(.13,.15,.18)})
+
+
+def _rounded_pouch(x,y,z,w,l,h,radius):
+    """Rounded XY outline with analytic quarter-circle arcs."""
+    V,P=g._api();r=min(radius,w*.24,l*.24);a=x+w;b=y+l
+    k=r/math.sqrt(2)
+    def v(xx,yy):return V(xx,yy,z)
+    edges=[P.makeLine(v(x+r,y),v(a-r,y)),
+           P.Arc(v(a-r,y),v(a-r+k,y+r-k),v(a,y+r)).toShape(),
+           P.makeLine(v(a,y+r),v(a,b-r)),
+           P.Arc(v(a,b-r),v(a-r+k,b-r+k),v(a-r,b)).toShape(),
+           P.makeLine(v(a-r,b),v(x+r,b)),
+           P.Arc(v(x+r,b),v(x+r-k,b-r+k),v(x,b-r)).toShape(),
+           P.makeLine(v(x,b-r),v(x,y+r)),
+           P.Arc(v(x,y+r),v(x+r-k,y+r-k),v(x+r,y)).toShape()]
+    return P.Face(P.Wire(edges)).extrude(V(0,0,h))
+
+
+def battery_parts(p,drop=0.):
+    """Detailed pouch-pack reference wholly inside the original envelope.
+
+    Rounded shrink-wrapped cells, sealed foil ends, contrasting face labels,
+    and a generic flush two-contact termination. These are display shapes,
+    never used to determine print mass or mechanical clearance.
+    """
+    w,l,h=p.battery_w,p.battery_l,p.battery_h
+    x=-w/2;y=p.battery_y-l/2;z=m.battery_top(p)-drop-h
+    n=max(1,p.battery_cells);pitch=h/n;end=min(l*.075,max(.55,w*.12))
+    front=end*.65;rear=end;mid=l-front-rear
+    radius=min(w*.10,pitch*.45,1.3)
+    skin=min(.07,pitch*.08);gap=min(.045,pitch*.035)
+    out=[]
+    def pouch(role,xx,yy,zz,ww,ll,hh,rr):
+        if min(ww,ll,hh)>1e-5:out.append((role,_rounded_pouch(xx,yy,zz,ww,ll,hh,rr)))
+    def box(role,xx,yy,zz,ww,ll,hh):
+        if min(ww,ll,hh)>1e-5:out.append((role,g.box(xx,yy,zz,ww,ll,hh)))
+    for i in range(n):
+        bottom=z+i*pitch+gap/2;cell=pitch-gap
+        # Mid-body wrap and exposed laminated foil seams, all inside the
+        # original box. Rounded end seals contact the central body.
+        pouch('WhoopBatteryWrap',x,y+rear,bottom+skin,w,mid,cell-2*skin,radius)
+        foil_w=w*.84;foil_x=-foil_w/2;foil_h=cell*.72;foil_z=bottom+(cell-foil_h)/2
+        pouch('WhoopBatteryFoil',foil_x,y+rear*.30,foil_z,foil_w,rear*.70,foil_h,radius*.65)
+        pouch('WhoopBatteryFoil',foil_x,y+rear+mid,foil_z,foil_w,front*.88,foil_h,radius*.65)
+        # Broad faces have a thin wrap skin, then a smaller printed label
+        # and accent panel. Use adjacent pieces, not coplanar overlays.
+        for face_z in (bottom,bottom+cell-skin):
+            skin_z=face_z if face_z>bottom else bottom+skin*.45
+            pouch('WhoopBatteryWrap',x,y+rear,skin_z,w,mid,skin*.55,radius)
+            # The label occupies a shallow layer inside the skin allowance.
+            # Keep each broad face's visible graphics away from rounded edges.
+            lw=w*.76;ll=mid*.70;ly=y+rear+(mid-ll)/2
+            if face_z==bottom:
+                # Place the decorative layers slightly below the wrap skin,
+                # within the cell envelope.
+                label_z=bottom;label_h=skin*.45
+            else:
+                label_z=face_z+skin*.55;label_h=skin*.45
+            box('WhoopBatteryLabel',-lw/2,ly,label_z,lw,ll*.76,label_h)
+            box('WhoopBatteryAccent',-lw/2,ly+ll*.76,label_z,lw,ll*.24,label_h)
+    # Compact generic two-contact end termination (flush, no assumed plug
+    # dimensions or cable route). The foil end forms its mounting surface.
+    cw=min(w*.57,6.0);ch=min(h*.44,2.4);cl=rear*.30
+    cz=z+(h-ch)/2
+    box('WhoopBatteryConnector',-cw/2,y+cl*.22,cz,cw,cl*.78,ch)
+    for sign in (-1,1):
+        tw=cw*.22;tx=sign*cw*.24-tw/2
+        box('WhoopBatteryContacts',tx,y,cz+ch*.23,tw,cl*.22,ch*.54)
+    return out
+
+
 def reference_colour(p, role, rotor=False):
     """Resolve only the named material region; never recolour stationary metal."""
     colour=COLORS[role]
@@ -77,7 +152,7 @@ def pcb_outline(p):
     w,l=p.aio_w/2,p.aio_l/2
     c=max(0,min(w*.15,l*.15,w-p.aio_pitch_x/2-p.post_hole/2+.1,l-p.aio_pitch_y/2-p.post_hole/2+.1))
     raw=[(-w+c,-l),(w-c,-l),(w,-l+c),(w,l-c),(w-c,l),(-w+c,l),(-w,l-c),(-w,-l+c)] if c>.01 else [(-w,-l),(w,-l),(w,l),(-w,l)]
-    return [(u+p.aio_x,v+p.aio_y) for u,v in (m.rotated(a,b,p.aio_rotation) for a,b in raw)]
+    return m.clip_aio_outline(p,[(u+p.aio_x,v+p.aio_y) for u,v in (m.rotated(a,b,p.aio_rotation) for a,b in raw)])
 
 def aio_motor_groups(p):
     """Four groups following the actual motor directions in board coordinates.
@@ -206,6 +281,11 @@ def build(p,drop=0,*,by_component=False,canopy_shape=None):
         component=role
         if by_component:metadata[role]=(material,detailed)
     def add(role,s,rotor=False):
+        if role in ('WhoopAIOComponents','WhoopAIOMetal','WhoopAIOPads','WhoopAIOConnectors') and m.unused_aio_posts(p):
+            # Never render an electronic package floating over the absent PCB corner.
+            bb=s.BoundBox
+            envelope=g.prism(m.board_corners(p),bb.ZMin-.1,bb.ZLength+.2)
+            if s.common(envelope).Volume<s.Volume-1e-6:return
         if by_component:
             parts.setdefault(component,[]).append((s,reference_colour(p,role,rotor)))
         else:groups.setdefault(role,[]).append(s)
@@ -273,8 +353,8 @@ def build(p,drop=0,*,by_component=False,canopy_shape=None):
         board=g.prism(pcb_outline(p),z0,pcb)
         # Enlarged holes receive a rubber grommet, which spans the seat to the PCB.
         gr=min(p.post_hole/2+.35,p.post_d*.48);gr=max(p.post_hole/2,gr)
-        holes=[g.cylinder(x,y,z0-.05,gr,pcb+.1) for x,y in m.posts(p).values()];board=board.cut(P.makeCompound(holes));add('WhoopAIO',board)
-        for x,y in m.posts(p).values():
+        holes=[g.cylinder(x,y,z0-.05,gr,pcb+.1) for x,y in m.aio_posts(p).values()];board=board.cut(P.makeCompound(holes)) if holes else board;add('WhoopAIO',board)
+        for x,y in m.aio_posts(p).values():
             gh=p.aio_h if p.canopy_style!='None' else min(p.aio_h,underside+pcb+.20)
             rubber=g.cylinder(x,y,p.post_h,gr,gh).cut(g.cylinder(x,y,p.post_h-.02,p.post_hole*.46,gh+.04))
             add('WhoopAIOGrommets',rubber)
@@ -310,13 +390,16 @@ def build(p,drop=0,*,by_component=False,canopy_shape=None):
         # SH-style service connector, on front-facing corner inward of the post.
         front=max(m.posts(p).values(),key=lambda pt:pt[1]);fx,fy=m.rotated(front[0]-p.aio_x,front[1]-p.aio_y,-p.aio_rotation)
         add('WhoopAIOConnectors',g.prism(board_rect(p,fx*.55-w*.09,fy*.55-l*.055,w*.18,l*.11),z,h*.8))
-    else:add('WhoopAIO',env['WhoopAIO'])
+    else:
+        board=env['WhoopAIO']
+        if m.unused_aio_posts(p):
+            holes=[g.cylinder(x,y,p.post_h-.05,p.post_hole/2,p.aio_h+.1) for x,y in m.aio_posts(p).values()]
+            if holes:board=board.cut(P.makeCompound(holes))
+        add('WhoopAIO',board)
     select('WhoopBattery','WhoopBattery',p.detail_battery)
     if p.battery_enabled:
         if p.detail_battery:
-            z=m.battery_top(p)-drop-p.battery_h;h=p.battery_h/p.battery_cells
-            for i in range(p.battery_cells):bx('WhoopBattery',-p.battery_w/2,p.battery_y-p.battery_l/2,z+i*h+.04,p.battery_w,p.battery_l,max(.01,h-.08))
-            for i in (-1,1):bx('WhoopBatteryContacts',i*p.battery_w*.17-.3,p.battery_y-p.battery_l/2-.6,z+p.battery_h*.4,.6,.6,p.battery_h*.2)
+            for role,shape in battery_parts(p,drop):add(role,shape)
         else:add('WhoopBattery',env['WhoopBattery'])
     select('WhoopCamera','WhoopCamera',p.detail_camera)
     if p.canopy_style!='None':
@@ -362,17 +445,29 @@ def build(p,drop=0,*,by_component=False,canopy_shape=None):
                 engagement=min(.45,m.motor_reference_dimensions(p)[1]*.8) if p.detail_motors else min(.45,height*.16)
                 cyl('WhoopFasteners',xx,yy,z,p.motor_hole*.44,p.motor_pad_h+engagement)
         select('WhoopAIOFasteners','WhoopFasteners')
-        for x,y in m.posts(p).values():
+        for key,(x,y) in (m.top_fastener_posts(p) if m.top_fastening(p) else m.shared_fastener_posts(p)).items():
             z=-p.battery_tab_h-drop if p.battery_enabled else 0
-            end=p.post_h+p.aio_h
+            end=p.post_h+p.aio_h if key in m.aio_posts(p) else p.post_h
             if p.canopy_style!='None':
                 from . import canopy as c
                 end=c.seat(p)+p.canopy_tab_h
             rr=p.post_hole*.43;hh=min(.65,p.post_hole*.35)
+            if m.top_fastening(p):
+                # Nominal outer thread envelope; intentional engagement in the pilot.
+                start=p.post_h-p.post_top_depth
+                cyl('WhoopFasteners',x,y,start,p.post_hole*.43,end-start)
+                head(x,y,end,p.post_hole*.86,hh,True)
+                continue
             cyl('WhoopFasteners',x,y,z,rr,end-z+hh)
             head(x,y,z-hh,p.post_hole*.86,hh,False)
             hexagon=[(x+p.post_hole*.92*math.cos(i*math.tau/6),y+p.post_hole*.92*math.sin(i*math.tau/6)) for i in range(6)]
             nut=g.prism(hexagon,end,hh).cut(g.cylinder(x,y,end-.02,rr,hh+.04));add('WhoopFastenerNuts',nut)
+        if m.separate_holder_screws(p):
+            select('WhoopHolderScrews','WhoopFasteners')
+            for x,y in m.battery_mounts(p).values():
+                z=-p.battery_tab_h-drop;hh=min(.65,p.post_hole*.35)
+                head(x,y,z-hh,p.post_hole*.86,hh,False)
+                cyl('WhoopFasteners',x,y,z,p.post_hole*.43,p.post_bottom_depth-z)
     if by_component:
         return {role:DisplayPart(P.makeCompound([shape for shape,_ in items]),
                                  tuple(colour for shape,colour in items for _ in shape.Faces),

@@ -31,7 +31,7 @@ def scene_payload(settings, parts, options):
     p = document.read(settings)
     result, props = [], []
     metal_colours = {COLORS[key] for key in ('WhoopMotorMetal', 'WhoopMotorCopper',
-                    'WhoopAIOMetal', 'WhoopAIOPads', 'WhoopBatteryContacts',
+                    'WhoopAIOMetal', 'WhoopAIOPads', 'WhoopBatteryContacts', 'WhoopBatteryFoil',
                     'WhoopCameraMetal', 'WhoopAntennaWhip', 'WhoopFasteners', 'WhoopFastenerNuts')}
     for role, obj in parts:
         faces = obj.Shape.Faces
