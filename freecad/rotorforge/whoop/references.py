@@ -201,7 +201,7 @@ def detailed_camera(p):
     pcb=min(.65,d*.18);rear=min(.75 if style=='bare' else .45,d*.18);front=min(.45,d*.16)
     add('WhoopCameraPCB',shell(-d/2+rear,pcb,.96))
     housing=shell(-d/2+rear+pcb,d-rear-pcb-front)
-    if p.canopy_style!='None':
+    if m.camera_side_fastening(p):
         # Shallow representation of the matching camera-side threaded holes.
         for sign in (-1,1):
             a=V(*c.point(p,sign*(w/2+.02),p.camera_side_y,p.camera_side_z));b=V(*c.point(p,sign*(w/2-min(1.0,w*.12)),p.camera_side_y,p.camera_side_z));v=b-a
@@ -213,7 +213,7 @@ def detailed_camera(p):
         for sign in (-1,1):
             x=w*.31 if sign>0 else -w/2
             ear=c._local_box(p,x,-d/2+rear+pcb,-h*.23,w*.19,d-rear-pcb-front,h*.46)
-            if p.canopy_style!='None':
+            if m.camera_side_fastening(p):
                 start=V(*c.point(p,sign*(w/2+.02),p.camera_side_y,p.camera_side_z));end=V(*c.point(p,sign*w*.30,p.camera_side_y,p.camera_side_z));v=end-start
                 ear=ear.cut(P.makeCylinder(p.camera_side_hole*.42,v.Length,start,v*(1/v.Length)))
             ears.append(ear)
@@ -252,7 +252,7 @@ def antenna_parts(p,canopy_shape=None):
     Reference only: dimensions are illustrative, not manufacturer CAD or an
     RF design. The reference follows the applicable passage and angle.
     """
-    if p.canopy_style == 'None' or not p.canopy_antenna:
+    if not m.antenna_enabled(p):
         return []
     from .canopy_antenna import placement, span, sleeve, closed_reference_start
     V,P=g._api();_,mid,d,_=placement(p)
@@ -413,7 +413,7 @@ def build(p,drop=0,*,by_component=False,canopy_shape=None):
     for role,shape in antenna_parts(p,canopy_shape):add(role,shape)
     if p.detail_fasteners:
         select('WhoopCameraScrews','WhoopFasteners')
-        if p.canopy_style!='None':
+        if m.camera_side_fastening(p):
             from .canopy_structure import dims, side_bore, side_axis
             a,b,w,t=dims(p);d=p.camera_side_hole
             engagement=min(.8,d*.4,p.camera_w*.12)

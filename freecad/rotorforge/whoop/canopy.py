@@ -2,6 +2,7 @@
 from . import parameters as m
 from . import canopy_sculpted as sculpted
 from . import canopy_open as opened
+from . import canopy_arch as truss
 
 spacer_base = sculpted.spacer_base
 seat = sculpted.seat
@@ -17,7 +18,7 @@ camera_envelope = sculpted.camera_envelope
 mount_points = sculpted.mount_points
 
 def _style(p):
-    return opened if p.canopy_style == m.OPEN_CANOPY else sculpted
+    return {m.OPEN_CANOPY: opened, m.TRUSS_CANOPY: truss}.get(p.canopy_style, sculpted)
 
 def insertion_clearance(p):
     return _style(p).insertion_clearance(p)
@@ -25,13 +26,22 @@ def insertion_clearance(p):
 def build(p):
     if p.canopy_style == 'None':return None
     base=_style(p).build(p)
-    if not p.canopy_antenna:return base
-    from . import canopy_antenna
-    return canopy_antenna.attach(p,base)
+    if m.antenna_enabled(p):
+        from . import canopy_antenna
+        base=canopy_antenna.attach(p,base)
+    if p.canopy_style==m.ARCH_CANOPY:
+        base=truss.press_fit(p,base)
+    elif m.lens_retention(p):
+        from . import canopy_lens
+        base=canopy_lens.press_fit(p,base)
+    return base
 
 def layout(p):
     radius,y,paths=_style(p).layout(p)
-    if p.canopy_style != 'None' and p.canopy_antenna:
+    if m.lens_retention(p) and p.canopy_style!=m.ARCH_CANOPY:
+        from . import canopy_lens
+        paths=paths+canopy_lens.outline(p)
+    if m.antenna_enabled(p):
         from . import canopy_antenna
         paths=paths+canopy_antenna.outline(p)
     return radius,y,paths

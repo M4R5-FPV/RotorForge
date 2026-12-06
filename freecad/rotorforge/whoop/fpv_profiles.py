@@ -21,7 +21,7 @@ class Camera:
 
 CAMERAS={
  'Custom camera': Camera(12,12,5,9.8,5,2,160,'4:3',None,'generic','Generic optical estimate'),
- 'BETAFPV C03': Camera(11,14,7,9,8,1.4,160,'4:3',None,'micro','https://betafpv.com/products/c03-fpv-micro-camera','Uses a lens adapter in the stock canopy; verify side mounting or provide an adapter. This is a visual reference, not a confirmed fit.'),
+ 'BETAFPV C03': Camera(11,14,7,10,8,1.4,160,'4:3',None,'micro','https://betafpv.com/products/c03-fpv-micro-camera','No threaded side mounting holes. Published envelope 11 × 15 × 14 mm and front barrel Ø10 mm; body/barrel depth split is estimated. Use lens collar and measure actual fit.'),
  'BETAFPV C04': Camera(14,14.3,9,11,10,2,160,'4:3',None,'case','https://betafpv.com/products/c04-fpv-camera'),
  'RunCam Racer Nano': Camera(14,14,7,10,9,2,160,'4:3',None,'case','https://www.runcam.com/download/racernano/Racer-Nano-Manual.pdf','1.8 mm lens variant (160°); other lenses differ.'),
  'HDZero ECO': Camera(14,13,6,10,8,2,150,'4:3',(120,98),'bare','https://docs.hd-zero.com/camera-summary'),
@@ -50,6 +50,12 @@ def with_camera(p,name):
     a=math.radians(p.camera_tilt)
     minimum=p.canopy_gap+p.canopy_tab_h+.4+s.height/2*math.cos(a)+s.depth/2*math.sin(a)
     z=max(p.camera_z,math.ceil(minimum*2)/2)
+    if name in __import__(__package__+'.parameters',fromlist=['SCREWLESS_CAMERAS']).SCREWLESS_CAMERAS:
+        from . import parameters as m
+        p=replace(p,canopy_truss_retention=m.TRUSS_RETENTION[1],canopy_ring_l=3.2)
+    else:
+        from . import parameters as m
+        p=replace(p,canopy_truss_retention=m.TRUSS_RETENTION[0])
     return replace(p,camera_profile=name,camera_w=s.width,camera_h=s.height,camera_d=s.depth,camera_z=z,
         camera_lens_d=s.lens_d,camera_lens_l=s.lens_l,camera_side_hole=s.screw,camera_side_y=0.,camera_side_z=0.,detail_camera=True)
 

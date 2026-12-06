@@ -7,17 +7,18 @@ from functools import wraps
 from copy import copy
 from .finishes import APPEARANCE_FIELDS, MOTOR_CHOICES, PROP_CHOICES, ANTENNA_CHOICES, HOLDER_CHOICES, PRINTED_FINISHES
 
-# A short-lived calculation cache for one unchanged parameter snapshot. It
-# never persists between edits, documents, or independent operations.
+# Scoped pure-coordinate cache. Default lifetime is one operation; an editor
+# may retain one geometry-keyed cache across non-geometric edits. Validation
+# itself always includes the full parameter snapshot. Never cache CAD objects.
 _evaluation = ContextVar('whoop_evaluation', default=None)
 
 @contextmanager
-def evaluation_scope(p):
+def evaluation_scope(p, cache=None):
     current = _evaluation.get()
     if current is not None and current[0] is p:
         yield
         return
-    token = _evaluation.set((p, {}))
+    token = _evaluation.set((p, {} if cache is None else cache))
     try:
         yield
     finally:
@@ -41,19 +42,29 @@ def _memo_profile(fn):
 
 
 PAD_SHAPES = ('Round', 'Rounded bolt pattern', 'Lobed bolt pattern', 'Hexagonal', 'Rounded triangle', 'Rounded square', 'Smooth lobed')
-INFILL_FIELDS = (('fill_centre','Central AIO gap'), ('fill_front','Front guard gap'), ('fill_rear','Rear guard gap'), ('fill_left','Left guard gap'), ('fill_right','Right guard gap'))
+INFILL_FIELDS = (('fill_centre','Central AIO gap'), ('fill_front','Front guard gap'), ('fill_rear','Rear guard gap'), ('fill_left','Left guard gap'), ('fill_right','Right guard gap'), ('fill_fl','Front-left AIO-to-duct gap'), ('fill_fr','Front-right AIO-to-duct gap'), ('fill_rl','Rear-left AIO-to-duct gap'), ('fill_rr','Rear-right AIO-to-duct gap'))
+BRIDGE_TIE_FIELDS = (('tie_front','Front','FL','FR'), ('tie_rear','Rear','RL','RR'),
+                     ('tie_left','Left','FL','RL'), ('tie_right','Right','FR','RR'))
+INFILL_STYLES = ('Solid fill', 'Crossed struts', 'Solid fill + crossed struts')
+INFILL_STYLE_FIELDS = tuple((k+'_style',label+' style') for k,label in INFILL_FIELDS)
+MAX_REINFORCEMENT_HEIGHT = 45.0
 
 PROFILES = ('Flat', 'Print-optimized ramp', 'Curved')
 SUPPORT_PATTERNS = ('Radial', 'Angled pairs')
 SUPPORT_ATTACHMENTS = ('Lower rim (automatic)', 'Outer duct wall')
 AIO_FASTENING = ('Through screws and nuts', 'Top screws into plastic')
 BATTERY_MOUNTS = ('Screw-on (shared AIO holes)', 'Integrated')
+BATTERY_REINFORCEMENT_STYLES = ('None',) + INFILL_STYLES
 SCULPTED_CANOPY='Sculpted canopy'
 FLEX_CANOPY=SCULPTED_CANOPY  # legacy internal aliases
 SHELL_CANOPY=SCULPTED_CANOPY
 SIDE_CANOPY='Side-screw shell'  # saved-project migration only
 OPEN_CANOPY='Open structural canopy'
-CANOPY_STYLES=('None',SCULPTED_CANOPY,OPEN_CANOPY)
+ARCH_CANOPY='Twin-arch lens canopy'
+TRUSS_CANOPY=ARCH_CANOPY  # internal compatibility alias
+TRUSS_RETENTION=('Side screws','Lens press fit')
+SCREWLESS_CAMERAS=('BETAFPV C03',)
+CANOPY_STYLES=('None',SCULPTED_CANOPY,OPEN_CANOPY,TRUSS_CANOPY)
 PROP_DIRECTIONS = ('Props in', 'Props out')
 AIO_CONNECTIONS = ('Solder pads', 'Motor connectors')
 REFERENCE_FIELDS = (('detail_motors','Detailed motors'), ('detail_props','Detailed propellers'), ('detail_aio','Detailed AIO'), ('detail_battery','Detailed battery'), ('detail_camera','Detailed FPV camera'), ('detail_antenna','Detailed VTX antenna'))
@@ -203,11 +214,33 @@ class Parameters:
     bridge_width: float=1.5
     bridge_h: float=1.2
     links: list=field(default_factory=defaults_links)
+    tie_front: bool=False
+    tie_rear: bool=False
+    tie_left: bool=False
+    tie_right: bool=False
+    tie_width: float=1.2
+    tie_height: float=1.5
+    tie_flare: float=0.6
     fill_centre: bool=False
     fill_front: bool=False
     fill_rear: bool=False
     fill_left: bool=False
     fill_right: bool=False
+    fill_fl: bool=False
+    fill_fr: bool=False
+    fill_rl: bool=False
+    fill_rr: bool=False
+    fill_centre_style: str=INFILL_STYLES[0]
+    fill_front_style: str=INFILL_STYLES[0]
+    fill_rear_style: str=INFILL_STYLES[0]
+    fill_left_style: str=INFILL_STYLES[0]
+    fill_right_style: str=INFILL_STYLES[0]
+    fill_fl_style: str=INFILL_STYLES[0]
+    fill_fr_style: str=INFILL_STYLES[0]
+    fill_rl_style: str=INFILL_STYLES[0]
+    fill_rr_style: str=INFILL_STYLES[0]
+    fill_cross_width: float=1.2
+    fill_cross_h: float=2.0
     fill_h: float=0.8
     fill_z: float=0.0
     # Detachable screw-on underside battery bands
@@ -226,6 +259,12 @@ class Parameters:
     battery_tab_h: float=1.5
     battery_head_gap: float=0.8  # space for screw head below mounting web
     battery_tool_d: float=3.2  # screwdriver / screw head access envelope
+    battery_side_reinforcement: str='None'
+    battery_bottom_reinforcement: str='None'
+    battery_side_extra: float=0.8
+    battery_bottom_extra: float=0.8
+    battery_cross_width: float=1.2
+    battery_web_extra: float=0.0
     material: str='PP'
     density: float=0.90
     nozzle: float=0.4
@@ -271,6 +310,7 @@ class Parameters:
     prop_hub_h: float=1.5
     battery_cells: int=1
     canopy_style: str='None'
+    canopy_truss_retention: str=TRUSS_RETENTION[0]
     camera_profile: str='Custom camera'
     aio_profile: str='Custom AIO'
     camera_w: float=12
@@ -291,12 +331,15 @@ class Parameters:
     canopy_strip_h: float=.85  # minimum shell thickness
     canopy_vent_scale: float=1.0
     canopy_roof: str='Automatic'
-    canopy_clamp: bool=True  # legacy saved value; side screws are used
-    canopy_clamp_hole: float=1.6
-    canopy_clamp_slot: float=.6
+    canopy_lens_fit: float=-.10  # diametric adjustment to measured barrel; negative = interference
     canopy_tab_d: float=4.2
     canopy_tab_h: float=1.2
     canopy_fit: float=0.15
+    canopy_arch_width: float=3.0
+    canopy_arch_depth: float=1.8
+    canopy_arch_curve: float=0.65
+    canopy_arch_base_curve: float=0.80
+    canopy_arch_split: float=0.9
     canopy_ring_l: float=1.6
     canopy_four_mounts: bool=True  # legacy key, all four always used
     canopy_hood_extra: float=0.8
@@ -366,14 +409,24 @@ class Parameters:
         data['canopy_four_mounts']=True
         if 'canopy_style' in data:
             style=data['canopy_style']
+            # Removed experimental style: restore an existing supported canopy.
+            if style=='Spider canopy':style=OPEN_CANOPY
+            if style=='Truss camera pod':style=ARCH_CANOPY
             data['canopy_style']={'Sculpted lens canopy':SCULPTED_CANOPY,'Lens cradle':SCULPTED_CANOPY,'Side-screw bridge':SCULPTED_CANOPY,'Air-style lens mount':SCULPTED_CANOPY,'Open protective cage':SCULPTED_CANOPY,'Meteor-style hood':SCULPTED_CANOPY,'Low-profile flex strap':SCULPTED_CANOPY,'Open camera shell':SCULPTED_CANOPY,'Digital camera bridge':SCULPTED_CANOPY,'Open crown lens mount':SCULPTED_CANOPY,'Vented lens shell':SCULPTED_CANOPY,'Side-screw shell':SCULPTED_CANOPY}.get(style,style)
+        if data.get('canopy_style')==ARCH_CANOPY:
+            data['canopy_antenna']=False
+            data['detail_antenna']=False
+        if data.get('canopy_truss_retention')=='Lens collar / adapter':
+            data['canopy_truss_retention']=TRUSS_RETENTION[1]
+        if data.get('camera_profile') in SCREWLESS_CAMERAS:
+            data['canopy_truss_retention']=TRUSS_RETENTION[1]
         if 'canopy_strip_h' not in raw and 'canopy_rail' in raw:data['canopy_rail']=min(8,2*data['canopy_rail'])
         return cls(**data)
 
 
 def new_frame_parameters():
     """Single editable starting configuration, preserving the previous New Whoop defaults."""
-    return Parameters(guard_lift=0, motor_pad_z=-4.8, canopy_clamp=True,
+    return Parameters(guard_lift=0, motor_pad_z=-4.8,
                       support_tip_width=1.4*.85, support_h=1.4*.85)
 
 def preset(name):
@@ -421,6 +474,21 @@ def shared_fastener_posts(p):
     return aio_posts(p)
 
 
+def camera_side_fastening(p):
+    return p.canopy_style!='None' and p.camera_profile not in SCREWLESS_CAMERAS and not lens_retention(p)
+
+def antenna_supported(p):
+    return p.canopy_style in (SCULPTED_CANOPY,OPEN_CANOPY)
+
+def antenna_enabled(p):
+    return antenna_supported(p) and p.canopy_antenna
+
+def lens_retention(p):
+    return p.canopy_style!='None' and (p.canopy_style==ARCH_CANOPY or p.camera_profile in SCREWLESS_CAMERAS or p.canopy_truss_retention==TRUSS_RETENTION[1])
+
+def lens_fit_radius(p):
+    return (p.camera_lens_d+p.canopy_lens_fit)/2
+
 def top_fastening(p): return p.aio_fastening==AIO_FASTENING[1]
 
 def separate_holder_screws(p):
@@ -443,7 +511,7 @@ def pad_ray_radius(p,motor,angle):
     lo,hi=0.,p.motor_pad_d/2+.001
     for _ in range(24):
         mid=(lo+hi)/2
-        if pad_edge_clearance(poly,mid*u,mid*v)>=0:lo=mid
+        if _pad_contains(poly,mid*u,mid*v):lo=mid
         else:hi=mid
     return lo
 
@@ -455,7 +523,7 @@ def paired_landing(p,beam):
     lo,hi=0.,min(l*.45,p.motor_pad_d)
     for _ in range(24):
         q=(lo+hi)/2
-        if pad_edge_clearance(poly,a[0]-c[0]+q*ux,a[1]-c[1]+q*uy)>=0:lo=q
+        if _pad_contains(poly,a[0]-c[0]+q*ux,a[1]-c[1]+q*uy):lo=q
         else:hi=q
     return min(l*.45,max(.15,lo+.12+p.support_pair_fillet))
 
@@ -799,6 +867,25 @@ def pad_outline(p,motor,shape=None,radius=None):
     return out
 
 
+def _pad_contains(poly,x,y):
+    """Same sign test as pad_edge_clearance, without computing every distance.
+
+    On a boundary (including floating-point near misses) defer to the original
+    signed-distance implementation so its zero/edge convention is retained.
+    """
+    inside=False
+    a,b=poly[-1]
+    for c,d in poly:
+        if (b>y)!=(d>y):
+            crossing=(c-a)*(y-b)/(d-b)+a
+            if x<crossing:inside=not inside
+        if (a-1e-12<=x<=c+1e-12 or c-1e-12<=x<=a+1e-12) and (b-1e-12<=y<=d+1e-12 or d-1e-12<=y<=b+1e-12):
+            if abs((c-a)*(y-b)-(d-b)*(x-a))<=1e-11:
+                return pad_edge_clearance(poly,x,y)>=0
+        a,b=c,d
+    return inside
+
+
 def pad_edge_clearance(poly,x,y):
     # Signed distance to the polygon boundary (inside positive).
     inside=False;dist=float('inf')
@@ -810,17 +897,61 @@ def pad_edge_clearance(poly,x,y):
     return dist if inside else -dist
 
 
-def infill_polygons(p):
-    """Independently selected reinforcement regions. The solid builder trims
-    the guard openings and component keepouts; anchors follow layout changes."""
+def infill_regions(p):
+    """Return enabled region, solid outline and diagonal landing points.
+
+    Original panel footprints are unchanged. Corner regions span the two
+    neighboring AIO posts and their common duct, using actual layout anchors.
+    """
     ps=posts(p);out=[]
-    if p.fill_centre:out.append(('Centre',convex_hull(list(ps.values()))))
+    if p.fill_centre:
+        pts=[ps[k] for k in POSTS]
+        out.append(('fill_centre','Centre',convex_hull(pts),pts))
     for key,label,a,b in [('fill_front','Front','FL','FR'),('fill_rear','Rear','RL','RR'),('fill_left','Left','FL','RL'),('fill_right','Right','FR','RR')]:
         if not getattr(p,key):continue
-        # A panel between the adjacent guards and the corresponding AIO post.
-        # Extend into the guard wall, not into the protected opening.
-        out.append((label,convex_hull([ps[label],anchor(p,a+':ring:'+label),anchor(p,b+':ring:'+label),anchor(p,a+':ring:'+b),anchor(p,b+':ring:'+a)])))
+        pts=[anchor(p,a+':ring:'+label),anchor(p,a+':ring:'+b),anchor(p,b+':ring:'+a),anchor(p,b+':ring:'+label)]
+        out.append((key,label,convex_hull([ps[label]]+pts),pts))
+    for key,m,a,b in [('fill_fl','FL','Front','Left'),('fill_fr','FR','Front','Right'),('fill_rl','RL','Rear','Left'),('fill_rr','RR','Rear','Right')]:
+        if not getattr(p,key):continue
+        pts=[ps[a],anchor(p,m+':ring:'+a),anchor(p,m+':ring:'+b),ps[b]]
+        out.append((key,m+' AIO-to-duct',convex_hull(pts),pts))
     return out
+
+
+def infill_polygons(p):
+    return [(label,pts) for _,label,pts,_ in infill_regions(p)]
+
+
+def infill_layers(p):
+    """Grouped plan profiles with exact extrusion dimensions, shared by CAD and preview."""
+    for key,label,outline,anchors in infill_regions(p):
+        style=getattr(p,key+'_style');layers=[]
+        if style in (INFILL_STYLES[0],INFILL_STYLES[2]):
+            layers.append((outline,p.fill_z,p.fill_h))
+        if style in (INFILL_STYLES[1],INFILL_STYLES[2]):
+            cx=sum(q[0] for q in anchors)/4;cy=sum(q[1] for q in anchors)/4
+            corners=sorted(anchors,key=lambda q:math.atan2(q[1]-cy,q[0]-cx))
+            # Extend ends a little into the landing surfaces. Exact CAD trims
+            # the duct opening and component envelopes before fusing.
+            for a,b in ((corners[0],corners[2]),(corners[1],corners[3])):
+                d=math.dist(a,b)
+                if d<.05:raise ValueError(label+' reinforcement has coincident anchors.')
+                ux=(b[0]-a[0])/d;uy=(b[1]-a[1])/d;e=min(.25,p.fill_cross_width*.2)
+                a=(a[0]-e*ux,a[1]-e*uy);b=(b[0]+e*ux,b[1]+e*uy)
+                z=p.fill_z;h=p.fill_cross_h
+                if style==INFILL_STYLES[2]:h+=p.fill_h
+                layers.append((beam_polygon(a,b,p.fill_cross_width,p.fill_cross_width),z,h))
+        yield label,layers
+
+
+def infill_bounds(p):
+    if not any(getattr(p,k) for k,_ in INFILL_FIELDS):return None
+    tops=[]
+    for k,_ in INFILL_FIELDS:
+        if not getattr(p,k):continue
+        style=getattr(p,k+'_style')
+        tops.append(p.fill_h if style==INFILL_STYLES[0] else p.fill_cross_h if style==INFILL_STYLES[1] else p.fill_h+p.fill_cross_h)
+    return p.fill_z,p.fill_z+max(tops)
 
 
 def motor_tab_polygons(p,motor):
@@ -908,6 +1039,20 @@ def support_beams(p):
             result.append((start,end,p.support_width,p.support_tip_width if p.support_taper else p.support_width,bend,p.support_h,p.support_ribs))
     return result
 
+def exterior_duct_link(row):
+    """A structural link to a duct, distinct from an inboard motor spoke."""
+    start,end=row['start'],row['end']
+    return (':ring:' in start or ':ring:' in end) and start not in MOTORS and end not in MOTORS
+
+
+def exterior_link_radius(p):
+    # Extend the hidden end into the bore at every height, even with a
+    # flared lower rim. Exact CAD subtracts the bore before fusing the
+    # unchanged duct, leaving a continuous positive-volume wall junction.
+    return min(ri for _,ri,_ in guard_profile(p))-min(.10,p.wall*.20)
+
+
+@_memo_profile
 def beams(p):
     result=support_beams(p)
     for row in p.links:
@@ -918,7 +1063,7 @@ def beams(p):
         # Follow the wall at each actual bridge attachment, even with flare.
         h=row['height'] or p.bridge_h
         z=0. if p.structure_profile=='Flat' else guard_bottom(p)+p.bridge_attach_z
-        r=guard_attachment_radius(p,z,h)
+        r=exterior_link_radius(p) if exterior_duct_link(row) else guard_attachment_radius(p,z,h)
         def fit(name,pt):
             x,y=motors(p)[name.split(':ring:',1)[0]]
             dx,dy=pt[0]-x,pt[1]-y;length=math.hypot(dx,dy)
@@ -978,6 +1123,13 @@ def endpoint_z(p,name,attachment):
 
 
 def beam_specs(p):
+    return iter(_beam_specs_tuple(p))
+
+@_memo_profile
+def _beam_specs_tuple(p):
+    return tuple(_iter_beam_specs(p))
+
+def _iter_beam_specs(p):
     """Extend legacy plan beams with independent Z and endpoint heights."""
     for i,beam in enumerate(beams(p)):
         a,b,w1,w2,bend,h,rib=beam
@@ -985,6 +1137,14 @@ def beam_specs(p):
         if outer_support(p) and i<n:
             h2=p.support_end_h if p.support_taper and p.structure_profile!='Flat' else h
             yield beam,pad_bottom(p),guard_bottom(p)-h2-.05,h2
+            continue
+        if i>=n and exterior_duct_link(p.links[i-n]):
+            row=p.links[i-n]
+            # Flush with the actual lower rim, irrespective of motor-pad Z
+            # or legacy link offset. Keep the other end at its own datum.
+            z1=guard_bottom(p) if ':ring:' in row['start'] else endpoint_z(p,row['start'],0.)
+            z2=guard_bottom(p) if ':ring:' in row['end'] else endpoint_z(p,row['end'],0.)
+            yield beam,z1,z2,h
             continue
         if p.structure_profile=='Flat':yield beam,0.,0.,h;continue
         if i<n:
@@ -1001,6 +1161,69 @@ def beam_specs(p):
                 if start in MOTORS and ':ring:' in end:z2=guard_bottom(p)-h2+underside_overlap(p,p.bridge_attach_z,h2)
                 if end in MOTORS and ':ring:' in start:z1=guard_bottom(p)-h+underside_overlap(p,p.bridge_attach_z,h)
         yield beam,z1,z2,h2
+
+
+def bridge_tie_specs(p):
+    """One independent post-to-bridge tie per selected inter-duct gap.
+
+    Use the actual edited bridge centreline, including its bend and elevation.
+    If several bridges span the same ducts, use the outermost midpoint in
+    that side's outward direction. Never synthesize a missing bridge.
+    """
+    active=[(label,m1,m2) for key,label,m1,m2 in BRIDGE_TIE_FIELDS if getattr(p,key)]
+    if not active:return
+    n=len(MOTORS)*supports_per_motor(p)
+    specs=list(beam_specs(p))[n:]
+    ps=posts(p)
+    for label,m1,m2 in active:
+        outward={'Front':(0,1),'Rear':(0,-1),'Left':(-1,0),'Right':(1,0)}[label]
+        candidates=[]
+        for i,row in enumerate(p.links):
+            ends=(row['start'],row['end'])
+            if not all(':ring:' in end for end in ends):continue
+            if {end.split(':ring:',1)[0] for end in ends}!={m1,m2}:continue
+            beam,z1,z2,h2=specs[i]
+            a,b,w1,w2,bend,h,rib=beam
+            dx,dy=b[0]-a[0],b[1]-a[1];l=math.hypot(dx,dy)
+            if l<.05:continue
+            x=(a[0]+b[0])/2-bend*dy/(2*l);y=(a[1]+b[1])/2+bend*dx/(2*l)
+            z=(z1+z2)/2;bh=(h+h2)/2
+            if p.structure_profile!='Flat' or abs(z1-z2)>1e-8:
+                # t=0.5 is always sampled; its normal is perpendicular to
+                # the chord, even for a bent quadratic centreline.
+                st=min(beam_sections(p,beam,z1,z2,h2),key=lambda q:math.hypot(q[0]-x,q[1]-y))
+                x,y,z,bh=st[0],st[1],st[4],st[5]
+            candidates.append((x*outward[0]+y*outward[1],i,(x,y),z,bh))
+        if not candidates:raise ValueError(label+' bridge tie needs an existing ring-to-ring connection between '+m1+' and '+m2+'.')
+        _,idx,b,z,bh=max(candidates,key=lambda q:(q[0],-q[1]))
+        a=ps[label];length=math.dist(a,b)
+        if length<=p.post_d/2+.05:raise ValueError(label+' bridge midpoint is already within the AIO post; move the bridge outward or disable its tie.')
+        # The endpoints are buried in the existing post and bridge; the
+        # screw bore is cut after fusion. The bottom follows both landings.
+        ux,uy=(b[0]-a[0])/length,(b[1]-a[1])/length
+        nx,ny=-uy,ux
+        blend=min(length*.45,max(p.tie_width,p.tie_flare*2))
+        ts=sorted({round(t,10) for t in [*(i/12 for i in range(13)),blend/length,1-blend/length]})
+        sections=[]
+        for t in ts:
+            x,y=a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t
+            f=t if p.structure_profile!='Curved' else t+(t*t*(3-2*t)-t)*p.vertical_curve
+            base=z*f
+            # Independent nominal height, capped only at the two landings
+            # so the strut does not protrude over either mounting surface.
+            q0=max(0.,1-t*length/blend);q1=max(0.,1-(1-t)*length/blend)
+            ease=lambda q:q*q*(3-2*q)
+            height=p.tie_height-(p.tie_height-min(p.tie_height,p.post_h))*ease(q0)-(p.tie_height-min(p.tie_height,bh))*ease(q1)
+            width=p.tie_width+p.tie_flare*(ease(q0)+ease(q1))
+            sections.append(((x+nx*width/2,y+ny*width/2,base),
+                             (x-nx*width/2,y-ny*width/2,base),
+                             (x-nx*width/2,y-ny*width/2,base+height),
+                             (x+nx*width/2,y+ny*width/2,base+height)))
+        yield label,idx,sections
+
+
+def bridge_tie_outline(sections):
+    return [q[0][:2] for q in sections]+[q[1][:2] for q in reversed(sections)]
 
 
 def underside_ends(p,beam,z1,z2,h2):
@@ -1048,6 +1271,10 @@ def battery_route_regions(p):
             regions.append(('line',(aa,bb,width/2),0.))
         for x,y in battery_mounts(p).values():
             regions.append(('circle',(x,y,p.battery_mount_width/2),0.))
+        for pts in battery_reinforcement_footprints(p):
+            x0=min(x for x,y in pts);x1=max(x for x,y in pts)
+            y0=min(y for x,y in pts);y1=max(y for x,y in pts)
+            regions.append(('rect',((x0+x1)/2,(y0+y1)/2,(x1-x0)/2,(y1-y0)/2),0.))
     return regions
 
 
@@ -1071,6 +1298,13 @@ def _route_floor(x,y,w,z,regions,blend):
 
 
 def beam_sections(p,beam,z1,z2,h2):
+    return iter(_beam_sections_tuple(p,beam,z1,z2,h2))
+
+@_memo_profile
+def _beam_sections_tuple(p,beam,z1,z2,h2):
+    return tuple(_iter_beam_sections(p,beam,z1,z2,h2))
+
+def _iter_beam_sections(p,beam,z1,z2,h2):
     """Ruled loft stations in vertical planes normal to the plan curve.
     Width blends into each attachment; Z is linear or smoothstep.
     The endpoint positions remain exact, including custom plan bends.
@@ -1372,6 +1606,7 @@ def underside_profiles(p,beam,z1,z2,h2,rib=False):
     return result
 
 
+@_memo_profile
 def beam_outline(p,beam,z1,z2,h2):
     if p.structure_profile=='Flat':return beam_polygon(*beam[:5])
     profiles=underside_profiles(p,beam,z1,z2,h2)
@@ -1415,7 +1650,85 @@ def battery_web(p):
         for side in sides:
             end=(side*a,yy)
             if math.dist((x,y),end)>.05:links.append(((x,y),end,min(p.battery_mount_width,max(p.battery_wall,p.battery_mount_width*.55))))
+    if p.battery_web_extra>0:
+        links=[(a,b,w+p.battery_web_extra) for a,b,w in links]
     return links
+
+
+def _holder_cross(u0,u1,v0,v1,width,embed):
+    """Full-width diagonals with flat end landings inside both bands.
+
+    u runs along the battery and v runs across the floor or up a wall.
+    Instead of clipping a diagonal centred on the bay corner, put its
+    complete end section at each corner and extend it into the U band.
+    """
+    span=v1-v0;gap=u1-u0
+    if min(span,gap)<.05 or width<=0 or embed<=0:return []
+    # Normal width of the exposed diagonal, projected onto v. Cap only
+    # at the available in-plane bay height/width.
+    if width>=span:
+        return [[(u0-embed,v0),(u1+embed,v0),(u1+embed,v1),(u0-embed,v1)]]
+    low=width;high=span
+    for _ in range(32):
+        w=(low+high)/2
+        if w<width*math.hypot(1.,(span-w)/gap):low=w
+        else:high=w
+    w=(low+high)/2
+    rising=[(u0-embed,v0),(u0,v0),(u1,v1-w),(u1+embed,v1-w),
+            (u1+embed,v1),(u1,v1),(u0,v0+w),(u0-embed,v0+w)]
+    falling=[(u,v0+v1-v) for u,v in reversed(rising)]
+    return [rising,falling]
+
+
+def battery_reinforcement_layers(p):
+    """Infill the U-band side and floor bays within the original envelope.
+
+    Crosses retain their selected in-plane width and have full-width roots
+    embedded halfway into the bands, including the underside corners.
+    Thickness remains limited to the wall depth to preserve the battery fit.
+    """
+    a=p.battery_w/2+p.battery_clearance;t=p.battery_wall
+    lo,hi=battery_stations(p);floor=battery_top(p)-p.battery_h-p.battery_clearance-t
+    if hi-lo<=p.battery_band:return []
+    embed=p.battery_band/2
+    lo+=embed;hi-=embed
+    result=[]
+    def layers(style,v0,v1,thickness,emit):
+        if style=='None' or min(hi-lo,v1-v0)<.05:return
+        depth=min(t,thickness)
+        if depth<=0:return
+        start=t-depth
+        combined=style==INFILL_STYLES[2]
+        panel=depth*.6 if combined else depth
+        if style in (INFILL_STYLES[0],INFILL_STYLES[2]):
+            overlap=min(.15,p.battery_band*.2,t*.4)
+            emit([(lo-overlap,v0),(hi+overlap,v0),(hi+overlap,v1),(lo-overlap,v1)],start,panel)
+        if style in (INFILL_STYLES[1],INFILL_STYLES[2]):
+            join=min(.05,depth*.1) if combined else 0.
+            offset=panel-join if combined else 0.
+            for pts in _holder_cross(lo,hi,v0,v1,p.battery_cross_width,embed):
+                emit(pts,start+offset,depth-offset)
+    for side in (-1,1):
+        def side_layer(pts,start,depth):
+            inner=a+start;outer=inner+depth
+            result.append(('YZ',pts,inner if side>0 else -outer,depth))
+        layers(p.battery_side_reinforcement,floor,0.,p.battery_side_extra,side_layer)
+    def bottom_layer(pts,start,depth):
+        # Canonical u/v is length/width; transpose for the XY floor.
+        result.append(('XY',[(v,u) for u,v in reversed(pts)],floor+t-start-depth,depth))
+    layers(p.battery_bottom_reinforcement,-a-t,a+t,p.battery_bottom_extra,bottom_layer)
+    return result
+
+
+def battery_reinforcement_footprints(p):
+    result=[]
+    for plane,pts,start,depth in battery_reinforcement_layers(p):
+        if plane=='XY':result.append(pts)
+        else:
+            lo=min(y for y,z in pts);hi=max(y for y,z in pts)
+            result.append([(start,lo),(start+depth,lo),(start+depth,hi),(start,hi)])
+    return result
+
 
 def battery_tool_blocked(p,x,y):
     """Conservative check of vertical access from below with battery removed."""
@@ -1542,6 +1855,18 @@ def guard_relief_possible(p):
 
 
 def validate(p):
+    scope=_evaluation.get()
+    if scope is None or scope[0] is not p:
+        errors,warnings=_validation_result(p)
+    else:
+        cache=scope[1];snapshot=p.to_dict();entry=cache.get('validation')
+        if entry is None or entry[0]!=snapshot:
+            entry=(snapshot,_validation_result(p));cache['validation']=entry
+        errors,warnings=entry[1]
+    return list(errors),list(warnings)
+
+
+def _validation_result(p):
     errors=[];warnings=[]
     if p.support_pattern not in SUPPORT_PATTERNS:errors.append('Unknown motor support pattern.')
     if paired_support(p):
@@ -1581,7 +1906,8 @@ def validate(p):
     if p.motor_hole_layout not in ('Mirrored','Global'):errors.append('Unknown motor hole orientation.')
     if p.support_layout not in ('Mirrored inward','Global'):errors.append('Unknown support layout.')
     if p.motor_pad_shape not in PAD_SHAPES:errors.append('Unknown motor pad shape.')
-    if not .2<=p.fill_h<=12 or not -20<=p.fill_z<=30:errors.append('Invalid reinforcement panel dimensions.')
+    if not .2<=p.fill_h<=MAX_REINFORCEMENT_HEIGHT or not -45<=p.fill_z<=45 or not .3<=p.fill_cross_width<=12 or not .2<=p.fill_cross_h<=MAX_REINFORCEMENT_HEIGHT:errors.append('Invalid gap reinforcement dimensions.')
+    if any(getattr(p,k) not in INFILL_STYLES for k,_ in INFILL_STYLE_FIELDS):errors.append('Unknown gap reinforcement style.')
     if p.motor_mount not in ('3-hole','4-hole','No holes'): errors.append('Unknown motor mount.')
     if p.structure_profile not in PROFILES:errors.append('Unknown structural profile.')
     if p.battery_enabled and p.battery_mount not in BATTERY_MOUNTS:errors.append('Unknown battery holder mounting method.')
@@ -1597,10 +1923,10 @@ def validate(p):
     if p.canopy_style!='None':
         for k in ('camera_w','camera_h','camera_d','camera_lens_d','camera_lens_l','camera_z','canopy_gap','canopy_wall','canopy_rail','canopy_strip_h','canopy_tab_d','canopy_tab_h','canopy_hood_l'):
             if not 0<getattr(p,k)<=100:errors.append(f'{k}: must be positive and ≤100')
-        if p.canopy_antenna:
+        if antenna_enabled(p):
             if not 1<=p.canopy_antenna_bore<=5:errors.append('Invalid rear antenna bore diameter.')
             if p.canopy_style==SCULPTED_CANOPY and not 70<=p.canopy_antenna_position<=94:errors.append('Rear antenna hole height must be 70–94% of the shell height.')
-            if p.canopy_style==OPEN_CANOPY:
+            if p.canopy_style in (OPEN_CANOPY,TRUSS_CANOPY):
                 if not 0<=p.canopy_antenna_angle<=60:errors.append('Invalid rear antenna tube angle.')
                 if not (.5<=p.canopy_antenna_wall<=2 and 3<=p.canopy_antenna_length<=12):errors.append('Invalid rear antenna tube dimensions.')
                 if p.canopy_antenna_side_entry and not .4<=p.canopy_antenna_slot<=1:errors.append('Side entry opening must be 40–100% of tube bore.')
@@ -1608,13 +1934,18 @@ def validate(p):
                 if p.canopy_antenna_wall<2*p.extrusion:warnings.append('Antenna tube wall is below two extrusion widths.')
         if not 0<=p.canopy_vent_scale<=1:errors.append('Canopy opening scale must be 0–1.')
         if p.canopy_roof not in ('Automatic','Open','Closed'):errors.append('Unknown canopy crown setting.')
-        if not (.8<=p.camera_side_hole<=4 and abs(p.camera_side_y)+p.camera_side_hole/2+.1<=p.camera_d/2 and abs(p.camera_side_z)+p.camera_side_hole/2+.1<=p.camera_h/2):errors.append('Side screw axis must fit inside the camera body. Adjust the side screw diameter or local offsets.')
-        warnings.append('Use a camera with matching threaded side mounting holes. Verify screw diameter, engagement depth and head access on the actual camera.')
+        if lens_retention(p) and not -.5<=p.canopy_lens_fit<=.5:errors.append('Lens press-fit diameter adjustment must be between -0.5 and +0.5 mm.')
+        if p.canopy_style==ARCH_CANOPY and not (.8<=p.canopy_arch_width<=8 and .6<=p.canopy_arch_depth<=5 and 0<=p.canopy_arch_curve<=1 and 0<=p.canopy_arch_base_curve<=1 and 0<=p.canopy_arch_split<=3):errors.append('Invalid twin-arch canopy dimensions.')
+        if p.canopy_truss_retention not in TRUSS_RETENTION:errors.append('Unknown camera retention method.')
+        if (lens_retention(p) or p.canopy_style==TRUSS_CANOPY) and not .4<=p.canopy_ring_l<=15:errors.append('Invalid lens collar length.')
+        if camera_side_fastening(p) and not (.8<=p.camera_side_hole<=4 and abs(p.camera_side_y)+p.camera_side_hole/2+.1<=p.camera_d/2 and abs(p.camera_side_z)+p.camera_side_hole/2+.1<=p.camera_h/2):errors.append('Side screw axis must fit inside the camera body. Adjust the side screw diameter or local offsets.')
+        if camera_side_fastening(p):warnings.append('Use a camera with matching threaded side mounting holes. Verify screw diameter, engagement depth and head access on the actual camera.')
+        elif lens_retention(p):warnings.append('Lens collar mode: measure the outer front lens barrel diameter, not the optical lens or M7 thread. Verify the press fit on a printed test collar. No camera side screws are generated.')
         if not 0<=p.camera_tilt<=65 or not 0<=p.canopy_fit<=2 or not 0<=p.canopy_hood_extra<=20:errors.append('Invalid canopy tilt or clearance.')
         if p.canopy_tab_d<p.post_hole+.8:errors.append('Canopy mounting tabs need material around shared AIO holes.')
         wall=max(p.canopy_wall,p.canopy_strip_h)
         if max(p.canopy_wall,p.canopy_strip_h)<2*p.extrusion:warnings.append('Canopy shell dimensions are below two extrusion widths; verify perimeter continuity in the slicer.')
-        warnings.append('Install the camera before fastening the canopy to the AIO. '+('Insert from the front below the roof crossmembers.' if p.canopy_style==OPEN_CANOPY else 'Insert from below, then slide the barrel into the lens aperture.')+' Secure using the two camera-side screws.')
+        warnings.append('Install the camera before fastening the canopy to the AIO. '+('Flex the loose twin-arch mount only within its material limits and verify the actual lens and body installation path.' if p.canopy_style==ARCH_CANOPY else 'Insert from the front below the roof crossmembers.' if p.canopy_style==OPEN_CANOPY and not lens_retention(p) else 'Insert from below, then slide the barrel into the lens aperture.')+(' Secure using the two camera-side screws.' if camera_side_fastening(p) else ' Secure with a validated lens press fit.'))
         warnings.append('Canopy uses existing AIO mounting axes above the board. Verify shared screw length, grommet clearance, lens fit and actual camera field of view. Separate print; inspect supports in slicer.')
     if p.references and p.prop_z-pad_bottom(p)-p.motor_pad_h<=p.prop_hub_h: warnings.append('Reference propeller hub is taller than available motor-to-prop distance; adjust propeller plane or hub height for a realistic motor reference.')
     if p.detail_motors:
@@ -1633,12 +1964,13 @@ def validate(p):
     if ir+min(0,p.inlet_flare,p.outlet_flare)<p.prop/2+.1: errors.append('Guard profile intrudes into propeller clearance.')
     lo=guard_bottom(p);hi=lo+p.guard_height
     if p.structure_profile=='Flat':
-        if p.guard_z>0 or hi<max(p.support_h,p.bridge_h)+.05:errors.append('Guard must overlap the support base at Z=0 and extend above it.')
+        if p.guard_z>0 or hi<p.support_h+.05:errors.append('Guard must overlap the motor support base at Z=0 and extend above it.')
     else:
         if min(p.guard_lift,p.support_attach_z,p.bridge_attach_z,p.junction_extra,p.junction_length)<0 or not 0<=p.vertical_curve<=1 or p.support_end_h<=0:errors.append('Guard lift, attachment heights and junction dimensions must be nonnegative; curvature must be between 0 and 1.')
-        if max(p.support_attach_z,p.bridge_attach_z)>=p.guard_height-.05:errors.append('Guard attachment height must be below the upper rim.')
+        if p.support_attach_z>=p.guard_height-.05 and not outer_support(p) and not underside_joint(p):errors.append('Motor support attachment height must be below the upper rim.')
+        if any(not exterior_duct_link(row) and ':ring:' in (row['start']+row['end']) for row in p.links) and not underside_joint(p) and p.bridge_attach_z>=p.guard_height-.05:errors.append('Motor link attachment height must be below the upper rim.')
         if not outer_support(p) and not underside_joint(p) and p.support_attach_z+(p.support_end_h if p.support_taper else p.support_h)>p.guard_height:errors.append('Motor support end extends above guard; reduce attachment height or end height.')
-        if p.bridge_attach_z+p.bridge_h>p.guard_height:errors.append('Default structural link end extends above guard.')
+        # Exterior links use the actual duct bottom, not the motor-link offset.
         if p.motor_pad_z+p.motor_pad_h>=p.prop_z:errors.append('Motor platform must be below the propeller plane.')
         warnings.append('Non-planar supports are not guaranteed support-free. Inspect both orientations and layer overhangs in your slicer.')
     if not lo < p.prop_z < hi: errors.append('Propeller plane must be inside the guard height.')
@@ -1658,10 +1990,22 @@ def validate(p):
                 errors.append('Selected motor pad shape leaves insufficient material around screw holes. Increase pad diameter or choose another outline.');break
             if p.motor_bore and pad_edge_clearance(outline,0,0)<p.motor_bore/2+.15:
                 errors.append('Selected motor pad shape leaves insufficient material around centre bore.');break
+    if any(getattr(p,k) for k,_,_,_ in BRIDGE_TIE_FIELDS):
+        if not .3<=p.tie_width<=12 or not .2<=p.tie_height<=45 or not 0<=p.tie_flare<=5:
+            errors.append('Invalid bridge tie dimensions.')
+        else:
+            try:list(bridge_tie_specs(p))
+            except (ValueError,TypeError,KeyError,OverflowError) as e:errors.append('Bridge ties: '+str(e))
+        if p.tie_width<p.extrusion:warnings.append('Bridge ties are narrower than one extrusion path.')
     if any(getattr(p,k) for k,_ in INFILL_FIELDS):
         if p.fill_h<p.extrusion:warnings.append('Reinforcement panel is thinner than the extrusion width.')
-        if p.fill_z+p.fill_h>=p.prop_z-.15:warnings.append('Reinforcement panel is near the propeller plane; exact clearance is checked.')
-        warnings.append('Reinforcement panels add material and mass; check print orientation and rigidity. Individual panel connectivity is checked during build.')
+        if infill_bounds(p)[1]>=p.prop_z-.15:warnings.append('Gap reinforcement is near the propeller plane; exact clearance is checked.')
+        if any(getattr(p,k) and getattr(p,k+'_style')!=INFILL_STYLES[0] for k,_ in INFILL_FIELDS) and p.fill_cross_width<p.extrusion:warnings.append('Crossed struts are narrower than the extrusion width.')
+        warnings.append('Gap reinforcement adds material and mass; check print orientation and rigidity. Connectivity is checked during build.')
+        try:
+            for label,layers in infill_layers(p):
+                if any(len(pts)<3 for pts,_,_ in layers):raise ValueError(label+' reinforcement has no area.')
+        except (ValueError,TypeError,KeyError,OverflowError) as e:errors.append('Gap reinforcement: '+str(e))
     if p.motor_bore>=p.motor_pad_d-.3:errors.append('Motor bore leaves no pad wall.')
     if p.motor_tabs:
         ri=p.motor_base_d/2+p.motor_tab_gap
@@ -1678,22 +2022,34 @@ def validate(p):
             if rr+p.motor_head_d/2+p.motor_foot_wall>=ir:errors.append('Screw protection reaches the guard.');break
         warnings.append('Screw protection: size head diameter and height for the actual screws and driver; inspect underside printability.')
     if p.post_d<p.post_hole+.4:errors.append('AIO posts need more material around the screw hole.')
-    if p.post_h<p.bridge_h:errors.append('AIO post height must reach above central bridge.')
+    # Link height is independent of post height. Actual AIO intersection is
+    # checked by the solid builder, not by a global default-height limit.
     try:
         bs=beams(p)
         for a,b,w1,w2,bend,h,rib in bs:
             if min(w1,w2,h)<=0 or max(w1,w2,h)>50 or abs(bend)>math.dist(a,b): raise ValueError('Invalid link dimensions or excessive bend')
             beam_polygon(a,b,w1,w2,bend)
+        n=len(MOTORS)*supports_per_motor(p)
+        for row in p.links:
+            h=row['height'] or p.bridge_h
+            if exterior_duct_link(row) and h>p.guard_height+1e-8:
+                raise ValueError('Exterior duct link height exceeds the duct height; reduce its height or increase the duct height.')
+            if not exterior_duct_link(row) and ':ring:' in (row['start']+row['end']) and p.structure_profile!='Flat' and not underside_joint(p) and p.bridge_attach_z+h>p.guard_height:
+                raise ValueError('Motor link end extends above the guard.')
         if p.structure_profile=='Flat' and not outer_support(p):
-            tops=[p.motor_pad_h]+[h+(p.rib_h if rib and p.rib_width>0 else 0) for a,b,w1,w2,bend,h,rib in bs]
+            tops=[p.motor_pad_h]+[h+(p.rib_h if rib and p.rib_width>0 else 0) for i,(a,b,w1,w2,bend,h,rib) in enumerate(bs) if i<n or any(k in MOTORS for k in (p.links[i-n]['start'],p.links[i-n]['end']))]
         else:
             tops=[pad_bottom(p)+p.motor_pad_h]
             for i,(beam,z1,z2,h2) in enumerate(beam_specs(p)):
+                # Exterior/central links are checked against the real swept
+                # volumes in CAD; their height alone cannot imply a clash.
+                if i>=n and not any(k in MOTORS for k in (p.links[i-n]['start'],p.links[i-n]['end'])):continue
                 if outer_support(p) and i<len(MOTORS)*supports_per_motor(p):
                     profiles=outer_support_sections(p,beam)
                     if beam[-1] and p.rib_width>0 and p.rib_h>0:profiles+=outer_support_sections(p,beam,True)
+                    centre=support_motor_center(p,beam)
                     for face in profiles:
-                        tops.extend(q[2] for q in face if math.dist(q[:2],support_motor_center(p,beam))<p.prop/2+.1)
+                        tops.extend(q[2] for q in face if math.dist(q[:2],centre)<p.prop/2+.1)
                     continue
                 profiles=underside_profiles(p,beam,z1,z2,h2)
                 if profiles:
@@ -1722,6 +2078,15 @@ def validate(p):
         for mx,my in ms:
             if board_distance(p,mx,my)<p.prop/2+.25: errors.append('AIO board envelope intersects a propeller disc.');break
     if p.battery_enabled:
+        if any(s not in BATTERY_REINFORCEMENT_STYLES for s in (p.battery_side_reinforcement,p.battery_bottom_reinforcement)):
+            errors.append('Unknown battery holder reinforcement style.')
+        if not (.3<=p.battery_side_extra<=5 and .3<=p.battery_bottom_extra<=5 and .3<=p.battery_cross_width<=10 and 0<=p.battery_web_extra<=5):
+            errors.append('Invalid battery reinforcement dimensions.')
+        if ((p.battery_side_reinforcement!='None' and p.battery_side_extra>p.battery_wall) or
+                (p.battery_bottom_reinforcement!='None' and p.battery_bottom_extra>p.battery_wall)):
+            warnings.append('Battery reinforcement thickness is limited to the holder wall thickness to keep the reinforcement flush.')
+        if (p.battery_side_reinforcement!='None' or p.battery_bottom_reinforcement!='None') and p.battery_spacing<=p.battery_band:
+            errors.append('Battery reinforcement needs a gap between the retaining bands.')
         if p.battery_spacing+p.battery_band>p.battery_l:errors.append('Battery bands extend beyond battery length.')
         if p.battery_band<.5:errors.append('Battery band is too narrow.')
         if p.battery_mount_width<p.post_hole+1:errors.append('Battery mounting tabs need at least 0.5 mm material around the shared AIO hole.')
@@ -1734,7 +2099,7 @@ def validate(p):
     if min(p.wall,p.support_width,p.support_tip_width if p.support_taper else p.support_width,p.bridge_width,p.rib_width if p.rib_h and (p.support_ribs or any(row["rib"] for row in p.links)) and p.rib_width>0 else p.wall)<p.extrusion: warnings.append('One or more features are thinner than a single extrusion path.')
     if p.prop>51: warnings.append('Larger fully printed frames need independent rigidity, vibration and impact testing; this is not structural certification.')
     if p.clearance<.8: warnings.append('Small propeller clearance: allow for guard flex and manufacturing tolerances.')
-    return errors,warnings
+    return tuple(errors),tuple(warnings)
 
 def frame_signature(p):
     """Conservative key for the frame, holder and their clearance envelopes.
@@ -1744,13 +2109,13 @@ def frame_signature(p):
     Full parameter validation still runs for every cache hit.
     """
     return json.dumps({k:v for k,v in p.to_dict().items()
-                       if k not in MASS_FIELDS and k not in APPEARANCE_FIELDS and k not in MASS_ONLY_FIELDS and not k.startswith(('camera_', 'canopy_'))},
+                       if k != "references" and k not in MASS_FIELDS and k not in APPEARANCE_FIELDS and k not in MASS_ONLY_FIELDS and not k.startswith(('camera_', 'canopy_'))},
                       sort_keys=True,allow_nan=False)
 
 
 def geometry_signature(p):
     """Equipment masses, appearance and mass-only material properties do not change CAD or optical geometry."""
-    return json.dumps({k:v for k,v in p.to_dict().items() if k not in MASS_FIELDS and k not in APPEARANCE_FIELDS and k not in MASS_ONLY_FIELDS},sort_keys=True,allow_nan=False)
+    return json.dumps({k:v for k,v in p.to_dict().items() if k != "references" and k not in MASS_FIELDS and k not in APPEARANCE_FIELDS and k not in MASS_ONLY_FIELDS},sort_keys=True,allow_nan=False)
 
 
 def dump(p): return json.dumps({'schema':1,'frame_type':'whoop','parameters':p.to_dict()},indent=2,allow_nan=False)

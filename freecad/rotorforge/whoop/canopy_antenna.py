@@ -1,12 +1,12 @@
 """Rear antenna interfaces: through-hole in shell, direct sleeve on truss."""
 import math
 from . import geometry as g, parameters as m
-from . import canopy_open as opened, canopy_sculpted as sculpted
-from .canopy_structure import mount_points, seat, camera_envelope
+from . import canopy_open as opened, canopy_sculpted as sculpted, canopy_arch as truss
+from .canopy_structure import mount_points, seat, camera_envelope, aio_access
 
 
 def sleeve(p):
-    return p.canopy_style == m.OPEN_CANOPY
+    return p.canopy_style in (m.OPEN_CANOPY,m.TRUSS_CANOPY)
 
 
 def span(p):
@@ -20,6 +20,10 @@ def rear_bridge(p):
     The crossmember spans the two panels and follows their slope; its width
     is increased only as necessary to retain material behind the cable bore.
     """
+    if p.canopy_style == m.TRUSS_CANOPY:
+        x,y,z=truss.rear_anchor(p); w=max(p.canopy_wall,p.canopy_strip_h)
+        r=p.canopy_antenna_bore/2+p.canopy_antenna_wall
+        return (x,y,z),(1.,0.),max(w,.85),max(r+.35,p.canopy_rail*.62)
     outer,*_=opened._outline(p);q0,q1=outer[7],outer[6]
     dy,dz=q1[0]-q0[0],q1[1]-q0[1];length=math.hypot(dy,dz)
     uy,uz=dy/length,dz/length
@@ -36,7 +40,7 @@ def rear_bridge(p):
     # fastener. Include the sleeve and tie shoulders in the projected envelope.
     x=p.aio_x+p.camera_x;depth=web*.75
     sn,cs=math.sin(angle),math.cos(angle)
-    driver=p.canopy_tab_d/2+.1
+    driver=p.post_hole*.86+.12 if m.top_fastening(p) else p.canopy_tab_d/2+.1
     def clear_rectangle(x0,x1,y0,y1):
         for sx,sy in mount_points(p).values():
             dx=max(x0-sx,0.,sx-x1);dy=max(y0-sy,0.,sy-y1)
@@ -73,7 +77,8 @@ def _bridge_points(p):
     (x,y,z),(uy,uz),depth,half=rear_bridge(p)
     # Offset a little inside the roof to avoid protruding above the cage.
     a,b,w,t=opened.dims(p)
-    return [(x+sx*(a+t*.65),y+u*uy+h*uz,z+u*uz-h*uy)
+    width=truss.rear_half_width(p) if p.canopy_style==m.ARCH_CANOPY else a+t*.65
+    return [(x+sx*width,y+u*uy+h*uz,z+u*uz-h*uy)
             for sx in (-1,1) for u,h in ((-half,.03),(half,.03),(half,depth),(-half,depth))]
 
 
@@ -123,6 +128,7 @@ def _groove(p):
 
 
 def outline(p):
+    if not m.antenna_enabled(p):return []
     anchor,mid,d,r=placement(p);a=math.radians(_axis_angle(d));L=span(p)
     def ring(h,rad):
         return [(mid[0]+rad*math.cos(i*math.tau/32),mid[1]+h*d[1]+rad*math.sin(i*math.tau/32)*math.cos(a),mid[2]+h*d[2]+rad*math.sin(i*math.tau/32)*math.sin(a)) for i in range(33)]
@@ -246,6 +252,7 @@ def cutters(p,base=None):
 
 
 def attach(p,base):
+    if not m.antenna_enabled(p):return base
     V,P=g._api();anchor,mid,d,r=placement(p);L=span(p);rad=p.canopy_antenna_bore/2
     x,y,z=anchor;v=V(*d);center=V(*mid);bottom=center-v*(L/2)
     full,probe,slot=cutters(p,base)
@@ -258,6 +265,14 @@ def attach(p,base):
     # The original roof bars are retained, and the sleeve meets the bridge
     # directly with a mitred underside rather than an added support block.
     bridge=_bridge_solid(p)
+    if p.canopy_style==m.TRUSS_CANOPY:
+        for cutter in [camera_envelope(p),*truss.insertion_clearance(p)]:
+            if g._clash(bridge,cutter)>1e-5:bridge=g.refined(bridge.cut(cutter))
+    # Preserve the same fastener envelope already used to finish the canopy.
+    # Relief is confined to the new crossmember, never the existing screw seats.
+    for sx,sy in mount_points(p).values():
+        access=aio_access(p,sx,sy,bridge.BoundBox.ZMax+1,cut=True)
+        if g._clash(bridge,access)>1e-6:bridge=g.refined(bridge.cut(access))
     if g._clash(base,bridge)<.05:
         raise ValueError('Rear antenna crossbar does not overlap the cage.')
     base=g.fuse([base,bridge])
@@ -278,7 +293,7 @@ def attach(p,base):
         rr=r+p.canopy_antenna_zip_depth
         parts.extend(P.makeCylinder(rr,b,bottom+v*h,v) for h in (lo-b,hi))
     addon=g.fuse(parts)
-    for cutter in [camera_envelope(p),*opened.insertion_clearance(p)]:
+    for cutter in [camera_envelope(p),*(truss if p.canopy_style==m.TRUSS_CANOPY else opened).insertion_clearance(p)]:
         if g._clash(addon,cutter)>1e-5:addon=g.refined(addon.cut(cutter))
     if g._clash(base,addon)<.05:
         raise ValueError('Antenna tube does not overlap the roof crossbar.')
@@ -291,10 +306,9 @@ def attach(p,base):
         track=P.makeCylinder(r+p.canopy_antenna_zip_depth,hi-lo,bottom+v*lo,v).cut(P.makeCylinder(r,hi-lo+.2,bottom+v*(lo-.1),v))
         if g._clash(result,track)>1e-5:
             raise ValueError('Zip-tie track is obstructed. Increase tube length or adjust its angle.')
-    for cutter in [camera_envelope(p),*opened.insertion_clearance(p)]:
+    for cutter in [camera_envelope(p),*(truss if p.canopy_style==m.TRUSS_CANOPY else opened).insertion_clearance(p)]:
         if g._clash(result,cutter)>1e-5:raise ValueError('Antenna tube obstructs camera installation.')
     for x,y in mount_points(p).values():
-        land=seat(p)+p.canopy_tab_h
-        driver=g.cylinder(x,y,land,p.canopy_tab_d/2+.1,max(1,result.BoundBox.ZMax-land+.5))
+        driver=aio_access(p,x,y,result.BoundBox.ZMax)
         if g._clash(result,driver)>1e-5:raise ValueError('Rear antenna mount obstructs AIO screwdriver access. Reduce antenna length, angle or diameter.')
     return result

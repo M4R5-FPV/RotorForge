@@ -543,11 +543,55 @@ def create_frame(p=None, doc=None):
         raise
 
 
+def _reference_visibility(p,role):
+    if not p.ShowReferences:return False
+    if role=='BatteryEnvelope':return p.BatteryReferenceEnabled
+    if role=='FrameCGMarker':return p.ShowFrameCG
+    if role in ('CameraEnvelope','VTXEnvelope'):return p.FPVEnabled
+    if role in ('VTXAntennaReference','ELRSTReference'):
+        from .antenna_reference_models import reference_enabled
+        return reference_enabled(p,role)
+    return True
+
+
+def _try_reference_visibility(settings,current,p):
+    """Hide without CAD; show cached shapes only if their full design matches."""
+    from .geometry import REFERENCE_ROLES
+    proxy=settings.Proxy
+    if not isinstance(proxy,ParameterProxy) or not str(settings.Status).startswith('Valid'):return False
+    existing=component_objects(settings)
+    if any(role not in existing or not isinstance(existing[role].Proxy,PartProxy) for role in REFERENCE_ROLES):return False
+    old=current.signature();new=p.signature()
+    if p.ShowReferences:
+        if getattr(proxy,'_hidden_reference_signature',None)!=new:return False
+        if any(existing[role].Shape.isNull() for role in REFERENCE_ROLES if _reference_visibility(p,role)):return False
+    else:
+        # Do not advertise missing or invalid saved reference geometry as cached.
+        cacheable=all(not existing[role].Shape.isNull() for role in REFERENCE_ROLES if _reference_visibility(current,role))
+    doc=settings.Document;doc.openTransaction('RotorForge reference visibility')
+    try:
+        settings.ShowReferences=p.ShowReferences
+        proxy._restored_signature=new;proxy._last_full_signature=new
+        proxy._document_build_parameters=None
+        proxy._hidden_reference_signature=old if not p.ShowReferences and cacheable else None
+        if App.GuiUp:
+            for role in REFERENCE_ROLES:
+                obj=existing[role];obj.ViewObject.Visibility=_reference_visibility(p,role) and not obj.Shape.isNull()
+        doc.recompute();doc.commitTransaction();return True
+    except Exception:
+        proxy._restored_signature=None;proxy._last_full_signature=None;proxy._hidden_reference_signature=None
+        doc.abortTransaction();raise
+
+
 def update_frame(settings, p):
     # A colour edit belongs to the view layer, even on a saved frame. Keep
     # ordinary no-op Update behavior so explicit geometry repairs still work.
     current=read_parameters(settings)
     from dataclasses import replace
+    if current.ShowReferences!=p.ShowReferences and replace(current,ShowReferences=p.ShowReferences)==p:
+        if _try_reference_visibility(settings,current,p):return
+    # A real build invalidates the retained hide/show witness.
+    if isinstance(settings.Proxy,ParameterProxy):settings.Proxy._hidden_reference_signature=None
     from .appearance import CARBON_TEXTURE_FIELDS
     view_fields=CARBON_TEXTURE_FIELDS | {'PrintedPartColour','MotorReferenceColour','PropReferenceColour','VTXAntennaHeadColour'}
     if any(getattr(p,n)!=getattr(current,n) for n in view_fields) and replace(current,**{n:getattr(p,n) for n in view_fields})==p and isinstance(settings.Proxy,ParameterProxy) and str(settings.Status).startswith('Valid'):

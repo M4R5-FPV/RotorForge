@@ -95,18 +95,21 @@ def _valid_solid(shape):
     return not shape.isNull() and _shape_valid(shape) and len(shape.Solids)==1 and _shape_volume(shape)>0
 
 
-def _clash(a,b):
+def _bounds_separated(a,b):
     # Strictly separated bounding boxes cannot have a positive intersection
     # volume. Keep near-contact cases on the original exact Boolean path.
     try:
         aa,bb=_shape_bounds(a),_shape_bounds(b)
-        if any(getattr(aa,axis+'Max')+1e-5<getattr(bb,axis+'Min') or
-               getattr(bb,axis+'Max')+1e-5<getattr(aa,axis+'Min') for axis in 'XYZ'):
-            return 0.
+        return any(getattr(aa,axis+'Max')+1e-5<getattr(bb,axis+'Min') or
+                   getattr(bb,axis+'Max')+1e-5<getattr(aa,axis+'Min') for axis in 'XYZ')
     except (AttributeError,RuntimeError,ValueError):
-        pass
+        return False
+
+
+def _clash(a,b):
+    if _bounds_separated(a,b):return 0.
     common=a.common(b)
-    return 0. if common.isNull() else common.Volume
+    return 0. if common.isNull() else _shape_volume(common)
 
 
 def _battery_holder(p, drop=0., body=None, integrated=False):
@@ -141,7 +144,24 @@ def _battery_holder(p, drop=0., body=None, integrated=False):
                 # extends below the seat; do not modify the frame or axes.
                 if _clash(collar,body)>1e-5:collar=refined(collar.cut(body))
             pieces.append(collar)
+    # Fill the original side/floor wall bays without expanding the holder; preserve tool access.
+    extra=[]
+    for plane,pts,start,depth in model.battery_reinforcement_layers(p):
+        if plane=='XY':extra.append(prism(pts,start-drop,depth))
+        else:
+            vs=[V(start,y,z-drop) for y,z in pts];vs.append(vs[0])
+            extra.append(P.Face(P.makePolygon(vs)).extrude(V(depth,0,0)))
     shape=fuse(pieces)
+    if extra:
+        reinforcement=fuse(extra)
+        if not (model.top_fastening(p) and integrated):
+            bottom=reinforcement.BoundBox.ZMin-.1
+            access=[cylinder(x,y,bottom,p.battery_tool_d/2,flange-p.battery_tab_h-bottom+.05)
+                    for x,y in model.battery_mounts(p).values()
+                    if flange-p.battery_tab_h>bottom]
+            if access:reinforcement=refined(reinforcement.cut(fuse(access)))
+        if not reinforcement.isNull() and reinforcement.Volume>1e-8:
+            shape=fuse([shape,reinforcement])
     # Bore each holder before integration. Coincident face-only unions
     # and long motor cutters across unrelated holder geometry are avoided.
     cuts=[cylinder(x,y,floor-.2,p.post_hole/2,-floor+.5) for x,y in model.battery_mounts(p).values()]
@@ -176,6 +196,8 @@ def _holder_drop(p,body,holder):
         probes.append(prism(model.beam_polygon(aa,bb,width+.1,width+.1),z,height))
     for x,y in model.battery_mounts(p).values():
         probes.append(cylinder(x,y,z,p.battery_mount_width/2+.05,height))
+    for pts in model.battery_reinforcement_footprints(p):
+        probes.append(prism(pts,z,height))
     # Integrated holder material is allowed to merge with the frame. Only
     # actual battery clearance can force it down; ignore flange overlap.
     if p.battery_mount=='Integrated':
@@ -257,12 +279,15 @@ def _straight_smooth_beam(p,beam,sections,uniform=False):
     return refined(side.common(plan))
 
 
-def _duct_bore(p,x,y,inner=0.,start_z=None,margin=0.):
+def _duct_bore(p,x,y,inner=0.,start_z=None,margin=0.,end_extension=0.):
     """Exact revolved air passage, bounded by the original guard profile."""
     V,P=_api();profile=model.guard_profile(p)
     lo=profile[0][0] if start_z is None else max(profile[0][0],start_z)
     hi=profile[-1][0]
     stations=[(lo,*model.guard_radii_at(p,lo))]+[row for row in profile if row[0]>lo]
+    if end_extension>0:
+        stations.append((hi+end_extension,*stations[-1][1:]))
+        hi+=end_extension
     pts=[V(x+inner,y,lo)]+[V(x+ri+margin,y,z) for z,ri,_ in stations]+[V(x+inner,y,hi),V(x+inner,y,lo)]
     return P.Face(P.makePolygon(pts)).revolve(V(x,y,0),V(0,0,1),360)
 
@@ -285,7 +310,7 @@ def _recessed_outer_guard_shields(p):
     return result
 
 
-def _clip_to_guard_shields(shape,shields,label):
+def _clip_to_guard_shields(shape,shields,label,allow_disconnected=False):
     """Clip components individually, never the analytic guard itself."""
     for tool in shields:
         bb=_shape_bounds(shape);cb=_shape_bounds(tool)
@@ -294,7 +319,7 @@ def _clip_to_guard_shields(shape,shields,label):
             cut=shape.cut(tool)
             if cut.isNull():raise ValueError('empty result')
             cut=refined(cut)
-            if not _valid_solid(cut):raise ValueError('disconnected or invalid result')
+            if not (not cut.isNull() and _shape_valid(cut) and _shape_volume(cut)>1e-8 and (allow_disconnected or len(cut.Solids)==1)):raise ValueError('disconnected or invalid result')
         except Exception as exc:
             raise ValueError(f'{label}: duct inner-wall clearance would remove or disconnect this part. Check support or link dimensions ({exc}).') from exc
         shape=cut
@@ -616,26 +641,31 @@ def aio_clearance_error(p,body,overlap):
 
 
 def infill_parts(p):
-    """Create selected local web panels; keep the propeller throats and
-    component envelopes clear without altering any existing structure."""
-    out=[];z=p.fill_z;h=p.fill_h
-    for label,pts in model.infill_polygons(p):
-        if len(pts)<3:raise ValueError(f'{label} reinforcement panel has no area.')
-        panel=prism(pts,z,h)
-        # Use the largest inner radius across the panel height, including flare.
-        radii=[model.inner_radius(p)]
-        radii.extend(ri for zz,ri,_ in model.guard_profile(p) if z<=zz<=z+h)
-        for zz in (z,z+h):
-            if model.guard_bottom(p)<=zz<=model.guard_bottom(p)+p.guard_height:
-                radii.append(model.guard_radii_at(p,zz)[0])
-        r=max(radii)+.015
-        for x,y in model.motors(p).values():
-            panel=panel.cut(cylinder(x,y,z-.1,r,h+.2))
-        # Respect the nominal battery and the board. Only new material is cut.
-        for role,ref in references(p).items():
-            if role!='WhoopPropellers' and _clash(panel,ref)>1e-7:panel=panel.cut(ref)
-        panel=refined(panel)
-        if not _valid_solid(panel):raise ValueError(f'{label} reinforcement panel is empty or disconnected at the selected Z. Adjust panel height or placement.')
+    """Build the selected reinforcements, clipping only their new material."""
+    if not any(getattr(p,k) for k,_ in model.INFILL_FIELDS):return []
+    out=[];refs=references(p);profile=model.guard_profile(p)
+    for label,layers in model.infill_layers(p):
+        pieces=[]
+        for pts,z,h in layers:
+            if len(pts)<3:raise ValueError(f'{label} reinforcement has no area.')
+            panel=prism(pts,z,h)
+            radii=[model.inner_radius(p)]
+            radii.extend(ri for zz,ri,_ in profile if z<=zz<=z+h)
+            for zz in (z,z+h):
+                if model.guard_bottom(p)<=zz<=model.guard_bottom(p)+p.guard_height:
+                    radii.append(model.guard_radii_at(p,zz)[0])
+            r=max(radii)+.015
+            for x,y in model.motors(p).values():
+                cut=cylinder(x,y,z-.1,r,h+.2)
+                if _clash(panel,cut)>1e-7:panel=panel.cut(cut)
+            for role,ref in refs.items():
+                if role!='WhoopPropellers' and _clash(panel,ref)>1e-7:panel=panel.cut(ref)
+            if not panel.isNull() and _shape_volume(panel)>1e-8:pieces.append(refined(panel))
+        if not pieces:raise ValueError(f'{label} reinforcement is empty at the selected Z. Adjust its height or placement.')
+        panel=fuse(pieces)
+        if panel.isNull() or not _shape_valid(panel):raise ValueError(f'{label} reinforcement could not be constructed.')
+        # A clipped web may consist of several solids, each connected to the
+        # existing frame. The final union is checked for a single valid solid.
         out.append((label,panel))
     return out
 
@@ -647,6 +677,18 @@ def _build_frame_assembly(p):
     guards=[relieve_guard(p,guard(p,x,y)) for x,y in ms.values()]
     shields=_recessed_outer_guard_shields(p) if model.outer_support(p) and model.underside_joint(p) else []
     pieces=[]
+    # Exterior duct connections can run up to the upper rim. Cut their
+    # concealed end with the actual revolved duct profile before fusion;
+    # do not change the analytic guard or clip the inboard motor supports.
+    exterior_bores=None
+    tie_bridges={}
+    tie_specs=list(model.bridge_tie_specs(p))
+    tie_indices={idx for _,idx,_ in tie_specs}
+    def add_exterior_link(shape):
+        nonlocal exterior_bores
+        if exterior_bores is None:
+            exterior_bores=[_duct_bore(p,x,y,margin=min(.015,p.wall*.04),end_extension=p.rib_h+.1) for x,y in ms.values()]
+        return add_strut(_clip_to_guard_shields(shape,exterior_bores,'Exterior structural link'))
     # Keep struts out of the flat motor seating face and screw-head face.
     # The pads themselves and optional tabs/feet are added after trimming.
     base=model.pad_bottom(p);seat=base+p.motor_pad_h
@@ -664,7 +706,10 @@ def _build_frame_assembly(p):
                 bb.YMax<=cb.YMin+1e-7 or bb.YMin>=cb.YMax-1e-7 or
                 bb.ZMax<=cb.ZMin+1e-7 or bb.ZMin>=cb.ZMax-1e-7):continue
             if _clash(shape,cutter)>1e-7:shape=refined(shape.cut(cutter))
-        if not shape.isNull() and _shape_volume(shape)>1e-8:pieces.append(shape)
+        if not shape.isNull() and _shape_volume(shape)>1e-8:
+            pieces.append(shape)
+            return shape
+        return None
     for i,(beam,z1,z2,h2) in enumerate(model.beam_specs(p)):
         a,b,w1,w2,bend,h,rib=beam
         outside=model.outer_support(p) and i<len(ms)*model.supports_per_motor(p)
@@ -679,6 +724,20 @@ def _build_frame_assembly(p):
             continue
         if model.paired_support(p) and i<len(ms)*model.supports_per_motor(p):
             for blend in outer_pad_fillets(p,beam):add_strut(blend)
+        n=len(ms)*model.supports_per_motor(p)
+        if i>=n and model.exterior_duct_link(p.links[i-n]):
+            # Flat and raised profiles share the flush lower-rim rule.
+            # A horizontal link uses a simple prism; a sloped link uses the
+            # existing section builder. The rib follows the same bore trim.
+            if p.structure_profile=='Flat' and abs(z1-z2)<1e-8:
+                parent=add_exterior_link(prism(model.beam_polygon(a,b,w1,w2,bend),z1,h))
+                if rib and p.rib_width>0 and p.rib_h>0:
+                    add_exterior_link(prism(model.beam_polygon(a,b,min(w1,p.rib_width),min(w2,p.rib_width),bend),z1+h-.05,p.rib_h+.05))
+            else:
+                parent=add_exterior_link(raised_beam(p,beam,z1,z2,h2))
+                if rib and p.rib_width>0 and p.rib_h>0:add_exterior_link(raised_beam(p,beam,z1,z2,h2,True))
+            if i-n in tie_indices:tie_bridges[i-n]=parent
+            continue
         if p.structure_profile=='Flat':
             add_strut(prism(model.beam_polygon(a,b,w1,w2,bend),0,h))
             if rib and p.rib_width>0 and p.rib_h>0:
@@ -706,14 +765,48 @@ def _build_frame_assembly(p):
     if shields:
         pieces=[_clip_to_guard_shields(shape,shields,'Frame structural component') for shape in pieces]
     body=fuse(guards+pieces)
+    # The tie is an independent loft with deliberately widened ends. Check
+    # each landing against its actual solid, not only the fused frame.
+    tie_top=None;tie_bottom=None
+    if tie_specs:
+        V,P=_api()
+        bores=exterior_bores or [_duct_bore(p,x,y,margin=min(.015,p.wall*.04),end_extension=p.rib_h+.1) for x,y in ms.values()]
+        for label,idx,sections in tie_specs:
+            if all(abs(q[0][2]-sections[0][0][2])<1e-8 and abs(q[2][2]-sections[0][2][2])<1e-8 for q in sections):
+                tie=prism(model.bridge_tie_outline(sections),sections[0][0][2],sections[0][2][2]-sections[0][0][2])
+            else:
+                wires=[]
+                for section in sections:
+                    vs=[V(*q) for q in section];wires.append(P.makePolygon(vs+[vs[0]]))
+                tie=P.makeLoft(wires,True,True)
+            tie=refined(tie)
+            if not _valid_solid(tie):raise ValueError(label+' bridge tie is not a valid solid.')
+            # Preserve the duct opening and the original motor supports.
+            tie=_clip_to_guard_shields(tie,bores,label+' bridge tie')
+            if shields:tie=_clip_to_guard_shields(tie,shields,label+' bridge tie')
+            parent=tie_bridges.get(idx)
+            if shields and parent is not None:parent=_clip_to_guard_shields(parent,shields,label+' bridge')
+            post=cylinder(*ps[label],0,p.post_d/2,p.post_h)
+            if parent is None or _clash(tie,parent)<=1e-7 or _clash(tie,post)<=1e-7:
+                raise ValueError(label+' bridge tie must overlap both the existing duct bridge and AIO post. Adjust tie or bridge dimensions.')
+            body=fuse([body,tie])
+            bb=_shape_bounds(tie)
+            tie_top=bb.ZMax if tie_top is None else max(tie_top,bb.ZMax)
+            tie_bottom=bb.ZMin if tie_bottom is None else min(tie_bottom,bb.ZMin)
     for label,panel in infill_parts(p):
-        if shields:panel=_clip_to_guard_shields(panel,shields,label)
+        if shields:panel=_clip_to_guard_shields(panel,shields,label,allow_disconnected=True)
         if _clash(body,panel)<=1e-7:raise ValueError(f'{label} reinforcement panel does not overlap the structure. Adjust panel Z or add connecting braces.')
         candidate=fuse([body,panel])
         if not _valid_solid(candidate):raise ValueError(f'{label} reinforcement panel cannot form one valid frame solid.')
         body=candidate
     top=max(p.prop_z,p.post_h,p.motor_pad_h,p.bridge_h+p.rib_h,p.support_h+p.rib_h)+2
     bottom=min(-.1,base-.1,model.guard_bottom(p)-.1)
+    fill_bounds=model.infill_bounds(p)
+    if tie_top is not None:
+        # Include tie material in all existing screw and motor bore cuts.
+        fill_bounds=(min(fill_bounds[0],tie_bottom),max(fill_bounds[1],tie_top)) if fill_bounds else (tie_bottom,tie_top)
+    if fill_bounds:
+        bottom=min(bottom,fill_bounds[0]-.1);top=max(top,fill_bounds[1]+.2)
     if p.motor_screw_protection:bottom=min(bottom,base-p.motor_foot_h-.1)
     for motor,(x,y) in ms.items():
         if p.motor_bore>0:cuts.append(cylinder(x,y,bottom,p.motor_bore/2,top-bottom-.1))
@@ -721,19 +814,17 @@ def _build_frame_assembly(p):
         if p.motor_screw_protection:
             for dx,dy in model.holes(p,motor):
                 cuts.append(cylinder(x+dx,y+dy,base-p.motor_foot_h-.1,p.motor_head_d/2,p.motor_foot_h+.1))
-    if any(getattr(p,k) for k,_ in model.INFILL_FIELDS):
-        bottom=min(bottom,p.fill_z-.1)
     aio_bottom=bottom
     for x,y in ps.values():
         if model.top_fastening(p):
             # Keep a solid web between opposed pilots; no nut or lower
             # through hole is needed for the AIO/canopy stack.
-            top=max(p.post_h,p.fill_z+p.fill_h if any(getattr(p,k) for k,_ in model.INFILL_FIELDS) else p.post_h)
+            top=max(p.post_h,fill_bounds[1] if fill_bounds else p.post_h)
             cuts.append(cylinder(x,y,p.post_h-p.post_top_depth,p.post_pilot_d/2,top-p.post_h+p.post_top_depth+.1))
             if model.separate_holder_screws(p):
                 cuts.append(cylinder(x,y,aio_bottom,p.post_pilot_d/2,p.post_bottom_depth-aio_bottom))
         else:
-            cuts.append(cylinder(x,y,aio_bottom,p.post_hole/2,max(p.post_h,p.fill_z+p.fill_h if any(getattr(p,k) for k,_ in model.INFILL_FIELDS) else p.post_h)-aio_bottom+.1))
+            cuts.append(cylinder(x,y,aio_bottom,p.post_hole/2,max(p.post_h,fill_bounds[1] if fill_bounds else p.post_h)-aio_bottom+.1))
     if cuts:body=refined(body.cut(fuse(cuts)))
     if model.outer_support(p):body=_clean_exterior_ducts(p,body)
     if not _valid_solid(body):
@@ -742,11 +833,11 @@ def _build_frame_assembly(p):
     # Validate the unmodified main frame independently of battery mounting.
     refs=references(p)
     for role,ref in refs.items():
-        if role=='WhoopBattery':continue
+        if role=='WhoopBattery' or _bounds_separated(body,ref):continue
         overlap=body.common(ref)
-        if not overlap.isNull() and overlap.Volume>1e-5:
+        if not overlap.isNull() and _shape_volume(overlap)>1e-5:
             if role=='WhoopAIO':raise aio_clearance_error(p,body,overlap)
-            raise ValueError(f'Printable frame intersects propeller clearance discs ({overlap.Volume:.3f} mm³). Adjust mounting or structural geometry.')
+            raise ValueError(f'Printable frame intersects propeller clearance discs ({_shape_volume(overlap):.3f} mm³). Adjust mounting or structural geometry.')
     if not p.battery_enabled:return Assembly(body,{},refs)
     integrated=p.battery_mount=='Integrated'
     nominal=_battery_holder(p,integrated=integrated)

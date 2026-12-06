@@ -52,13 +52,16 @@ def _panel(p,sign,outer,y0,y1,land,top):
     endpoints.append(front_corner)
     ribs=[poly(_capsule(pivot,q,brace/2)) for q in endpoints]
     ribs.append(poly(_capsule((y0+web,land+web*.6),(outer[6][0]+web,outer[6][1]-web*.65),web/2)))
-    boss=side_bore(p,sign,rad,a,t)
-    panel=g.fuse([ring,boss]+[r.common(poly(outer)) for r in ribs])
+    bosses=[side_bore(p,sign,rad,a,t)] if m.camera_side_fastening(p) else []
+    panel=g.fuse([ring]+bosses+[r.common(poly(outer)) for r in ribs])
     if not g._valid_solid(panel):raise ValueError('Invalid open truss panel.')
     return panel
 
 
 def insertion_clearance(p):
+    if m.lens_retention(p):
+        from . import canopy_sculpted
+        return canopy_sculpted.insertion_clearance(p)
     # Front-load the camera below a connected roof at the selected tilt.
     a,b,w,t=dims(p);pts=camera_outline(p);cx=p.aio_x+p.camera_x
     yy=[q[1] for q in pts];zz=[q[2] for q in pts]
@@ -124,7 +127,13 @@ def build(p):
         if z-z0>.25:panels.append(g.box(cx-a-.25,y-web*.43,z0,2*a+.5,web*.86,z-z0+.04))
     panels.append(g.box(cx-a-.25,y0+web*.4,land+web*.30,2*a+.5,web,web*.66))
     foundation=perimeter(p,2.4*w)
-    return finish(p,g.fuse(panels+_side_gussets(p,land,web)),foundation,insertion_clearance(p),t)
+    upper=g.fuse(panels+_side_gussets(p,land,web));inserts=insertion_clearance(p)
+    if m.lens_retention(p):
+        from . import canopy_lens
+        for cut in [camera_envelope(p),*inserts]:
+            upper=g.refined(upper.cut(cut));foundation=g.refined(foundation.cut(cut))
+        upper=canopy_lens.attach(p,upper,inserts,open_cage=True)
+    return finish(p,upper,foundation,inserts,t,side_screws=m.camera_side_fastening(p))
 
 
 def layout(p):

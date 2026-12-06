@@ -114,7 +114,7 @@ def aio_access(p,x,y,top,*,cut=False):
     return g.cylinder(x,y,land,p.canopy_tab_d/2+(.3 if cut else .1),max(1,top-land+(.0 if cut else .5)))
 
 
-def finish(p,upper,foundation,insert,thickness):
+def finish(p,upper,foundation,insert,thickness,*,side_screws=True):
     a,b,w,t=dims(p); land=seat(p)+p.canopy_tab_h
     # Cut the upper structure separately; preserve the complete flat AIO seats.
     for x,y in mount_points(p).values():
@@ -126,7 +126,7 @@ def finish(p,upper,foundation,insert,thickness):
     # Flat bearing surfaces near the camera and coaxial driver clearances.
     # The through-hole is cut from each inner face; larger external clearance
     # begins only outside the screw-bearing wall, never through its seat.
-    for sign in (-1,1):
+    for sign in ((-1,1) if side_screws else ()):
         out=g.refined(out.cut(side_bore(p,sign,p.camera_side_hole/2,a-.15,100)))
         out=g.refined(out.cut(side_bore(p,sign,p.camera_side_hole/2+max(1.1,w*.65),a+thickness,100)))
     if not g._valid_solid(out):raise ValueError('Camera or AIO screw access disconnects the canopy.')
@@ -134,7 +134,7 @@ def finish(p,upper,foundation,insert,thickness):
         tab=g.cylinder(x,y,seat(p),p.canopy_tab_d/2,p.canopy_tab_h).cut(g.cylinder(x,y,seat(p)-.1,p.post_hole/2,p.canopy_tab_h+.2))
         if g._clash(out,tab)<tab.Volume*.999:raise ValueError('AIO screw seat was damaged.')
         if g._clash(out,aio_access(p,x,y,out.BoundBox.ZMax))>1e-5:raise ValueError('AIO screw driver access is obstructed.')
-    for sign in (-1,1):
+    for sign in ((-1,1) if side_screws else ()):
         pad=side_bore(p,sign,p.camera_side_hole/2+max(.65,w*.65),a,thickness).cut(side_bore(p,sign,p.camera_side_hole/2,a-.1,thickness+.2))
         if g._clash(out,pad)<pad.Volume*.99:raise ValueError('Camera side screw has insufficient bearing material.')
     if g._clash(out,camera_envelope(p))>1e-5 or any(g._clash(out,s)>1e-5 for s in insert):raise ValueError('Camera installation path is obstructed.')

@@ -3126,11 +3126,14 @@ def show_editor(settings=None):
         _ACTIVE_FRAME_EDITOR.raise_()
         _ACTIVE_FRAME_EDITOR.activateWindow()
         return None
+    from . import editor_session
+    if not editor_session.begin("modular"):return None
     _EDITOR_OPENING = True
     dialog = None
     try:
         dialog = FrameDialog(settings)
         _ACTIVE_FRAME_EDITOR = dialog
+        editor_session.attach("modular",dialog)
         _EDITOR_OPENING = False
         return dialog.exec() if hasattr(dialog, "exec") else dialog.exec_()
     finally:
@@ -3139,11 +3142,13 @@ def show_editor(settings=None):
         # QDialog has FreeCAD's main window as parent. Without explicit
         # disposal every closed editor can retain hundreds of native widgets,
         # Qt paths, signal connections and an entire vector preview.
-        if dialog is not None:
-            for timer in (dialog.timer,dialog._initial_timer,dialog._preview_ready_timer):
-                timer.stop()
-            dialog.preview._startup_callback=None
-            dialog.deleteLater()
+        try:
+            if dialog is not None:
+                for timer in (dialog.timer,dialog._initial_timer,dialog._preview_ready_timer):
+                    timer.stop()
+                dialog.preview._startup_callback=None
+                dialog.deleteLater()
+        finally:editor_session.end("modular")
 
 
 def report_error(exc):

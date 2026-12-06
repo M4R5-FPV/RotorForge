@@ -114,9 +114,13 @@ def build(p):
         out=g.refined(out.cut(cut));foundation=g.refined(foundation.cut(cut))
     # The side fastening boss extends into the curved wall and terminates
     # at a controlled bearing surface; no lens clamping ears.
-    bosses=[side_bore(p,s,p.camera_side_hole/2+max(1.35,w),a,t+2*w).common(skin) for s in (-1,1)]
-    out=g.fuse(list(out.Solids)+bosses)
-    return finish(p,out,foundation,inserts,t)
+    if m.camera_side_fastening(p):
+        bosses=[side_bore(p,s,p.camera_side_hole/2+max(1.35,w),a,t+2*w).common(skin) for s in (-1,1)]
+        out=g.fuse(list(out.Solids)+bosses)
+    else:
+        from . import canopy_lens
+        out=canopy_lens.attach(p,out,inserts)
+    return finish(p,out,foundation,inserts,t,side_screws=m.camera_side_fastening(p))
 
 
 def layout(p):

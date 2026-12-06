@@ -18,7 +18,9 @@ def cleanup(frame):
    if App.GuiUp and 'OriginalVisibility' in obj.PropertiesList:
     for name,visible in json.loads(obj.OriginalVisibility or '{}').items():
      source=frame.Document.getObject(name)
-     if source:source.ViewObject.Visibility=visible
+     if source:
+      from .document import frame_parameters
+      if frame_parameters(source)==frame:source.ViewObject.Visibility=visible
    for prop in ('OriginalVisibility','Presentation','AttachmentPoints'):
     if prop in obj.PropertiesList:obj.removeProperty(prop)
   elif kind in ('Exploded','Removal','Attachment') or kind=='Hardware' and 'OwnerRole' in obj.PropertiesList:frame.Document.removeObject(obj.Name)

@@ -19,7 +19,11 @@ def printed_mass_properties(body, holders, density):
     or reference models.
     """
     def contributions(shape):
-        return [(s.Volume, s.CenterOfMass) for s in shape.Solids if s.Volume > 0]
+        out=[]
+        for solid in shape.Solids:
+            volume=solid.Volume
+            if volume>0:out.append((volume,solid.CenterOfMass))
+        return out
 
     frame = contributions(body)
     accessories = [item for shape in holders.values() for item in contributions(shape)]
@@ -101,7 +105,7 @@ def equipped_mass_properties(p, body=None, holders=None, *, printed_masses=None)
              ('Top AIO screw and grommet',len(model.aio_posts(p)) if top else 0,p.mass_top_aio),
              ('Top canopy-only screw',len(model.top_fastener_posts(p))-len(model.aio_posts(p)) if top else 0,p.mass_top_canopy),
              ('Separate holder screws',len(model.battery_mounts(p)) if model.separate_holder_screws(p) else 0,p.mass_holder_screw),
-             ('Camera screws',2*int(camera),p.mass_camera_screw),
+             ('Camera screws',2*int(model.camera_side_fastening(p)),p.mass_camera_screw),
              ('Other / wiring',1,p.mass_other))
     equipment=math.fsum(count*mass for _,count,mass in entries)
     if body is None and printed_masses is None:

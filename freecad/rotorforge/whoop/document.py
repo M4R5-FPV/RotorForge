@@ -27,9 +27,12 @@ def resolve(selection,doc):
     if not whoops:return None
     from ..document import frame_parameters
     if selection:
+        targets=[]
         for obj in selection:
-            if selected_whoop(obj):return selected_whoop(obj)
-            if frame_parameters(obj):return None
+            target=selected_whoop(obj) or frame_parameters(obj)
+            if target is not None and target not in targets:targets.append(target)
+        if len(targets)>1:raise ValueError('Select parts belonging to only one RotorForge frame.')
+        if targets:return targets[0] if is_whoop(targets[0]) else None
         # Legacy fallback is appropriate only with one frame in document.
     legacy=[o for o in doc.Objects if 'GeneratorVersion' in o.PropertiesList]
     if len(whoops)==1 and not legacy:return whoops[0]
@@ -172,12 +175,47 @@ def _set_shape(settings,group,existing,role,shape,p,display=None,reset_visibilit
     return obj
 
 
-def apply(p,settings=None,assembly=None):
+def _reference_key(p,drop):
+    import hashlib,json
+    data=p.to_dict();data.pop('references',None)
+    return hashlib.sha256(json.dumps([data,drop],sort_keys=True,allow_nan=False).encode()).hexdigest()
+
+
+def _reference_cache_valid(settings,p,drop,existing):
+    roles={'WhoopAIO'}|{'Whoop'+kind+name for kind in ('Motor','Propeller') for name in _POSITIONS}
+    if p.battery_enabled:roles.add('WhoopBattery')
+    if p.canopy_style!='None':
+        roles.add('WhoopCamera')
+        if model.antenna_enabled(p):roles.add('WhoopAntenna')
+        if p.detail_fasteners and model.camera_side_fastening(p):roles.add('WhoopCameraScrews')
+    if p.detail_fasteners:
+        roles.add('WhoopAIOFasteners')
+        roles.update('WhoopMotorScrews'+name for name in _POSITIONS if model.holes(p,name))
+        if model.separate_holder_screws(p):roles.add('WhoopHolderScrews')
+    return (getattr(settings,'WhoopReferenceSignature','')==_reference_key(p,drop)
+            and all(role in existing and not existing[role].Shape.isNull() for role in roles))
+
+
+def _store_reference_key(settings,key):
+    if 'WhoopReferenceSignature' not in settings.PropertiesList:
+        settings.addProperty('App::PropertyString','WhoopReferenceSignature','RotorForge','Cached presentation model signature');settings.setEditorMode('WhoopReferenceSignature',2)
+    settings.WhoopReferenceSignature=key
+
+
+def _set_reference_visibility(settings,on):
+    import FreeCAD as App
+    if not App.GuiUp:return
+    for folder in _category_groups(settings).values():folder.ViewObject.Visibility=on
+    for role,obj in components(settings).items():
+        if not printable(role):obj.ViewObject.Visibility=on
+
+
+def apply(p,settings=None,assembly=None,*,printed_masses=None):
     import FreeCAD as App
     if assembly is None:assembly=build_assembly(p)
     body=assembly.body;holders=assembly.holders
     from .references import build_components as display_refs
-    refs=display_refs(p,assembly.battery_drop,canopy_shape=holders.get("WhoopCanopy"))
+    refs=display_refs(p,assembly.battery_drop,canopy_shape=holders.get("WhoopCanopy")) if p.references else {}
     reset_visibility=settings is None or read(settings).references!=p.references
     doc=settings.Document if settings is not None else (App.ActiveDocument or App.newDocument('RotorForgeWhoop'))
     doc.openTransaction('Edit RotorForge Whoop' if settings is not None else 'Create RotorForge Whoop')
@@ -206,12 +244,16 @@ def apply(p,settings=None,assembly=None):
             for folder in _category_groups(settings).values():folder.ViewObject.Visibility=p.references
         _set_shape(settings,group,existing,'WhoopBody',body,p)
         for role,shape in holders.items():_set_shape(settings,group,existing,role,shape,p)
+        keep_hidden=not p.references and _reference_cache_valid(settings,p,assembly.battery_drop,existing)
         for role,part in refs.items():_set_shape(settings,group,existing,role,part.shape,p,part,reset_visibility)
         for role,obj in existing.items():
-            if role!='WhoopBody' and role not in refs and role not in holders:doc.removeObject(obj.Name)
+            if role!='WhoopBody' and role not in refs and role not in holders and not (keep_hidden and not printable(role)):doc.removeObject(obj.Name)
         _organise_categories(settings,group)
+        if p.references:_store_reference_key(settings,_reference_key(p,assembly.battery_drop))
+        elif not keep_hidden:_store_reference_key(settings,'')
+        if not p.references:_set_reference_visibility(settings,False)
         from .mass_properties import equipped_mass_properties
-        weights=equipped_mass_properties(p,body,holders)
+        weights=equipped_mass_properties(p,body,holders,printed_masses=printed_masses)
         for key,label,value in (('DryMass','Estimated equipped mass without battery (g)',weights.dry_g),
                                 ('AUW','Estimated all-up weight including battery (g)',weights.auw_g)):
             if key not in settings.PropertiesList:
@@ -225,6 +267,55 @@ def apply(p,settings=None,assembly=None):
         doc.abortTransaction();raise
 
 
+def update_print_metadata(settings,p):
+    """Apply only weight/printed finish changes to an existing valid assembly.
+
+    Return False for missing/legacy geometry so the caller rebuilds normally.
+    No printable shape assignment, reference generation or Boolean operations.
+    The existing accepted battery offset and individual visibility are preserved.
+    """
+    previous=read(settings);before=previous.to_dict();after=p.to_dict()
+    changed={k for k in before if before[k]!=after[k]}
+    allowed=set(model.MASS_FIELDS)|set(model.MASS_ONLY_FIELDS)|{'colour','holder_colour','canopy_colour'}
+    if not changed or not changed<=allowed:return False
+    if _group(settings) is None:return False
+    errors,_=model.validate(p)
+    if errors:raise ValueError('\n'.join(errors))
+    existing=components(settings)
+    roles={'WhoopBody'}
+    if p.canopy_style!='None':roles.add('WhoopCanopy')
+    if p.battery_enabled and p.battery_mount!='Integrated':roles.add('WhoopBatteryHolder')
+    parts={role:obj for role,obj in existing.items() if printable(role)}
+    if set(parts)!=roles:return False
+    if any(obj.Shape.isNull() or not obj.Shape.isValid() or len(obj.Shape.Solids)!=1 for obj in parts.values()):return False
+    from .mass_properties import equipped_mass_properties
+    weights=equipped_mass_properties(p,parts['WhoopBody'].Shape,{k:v.Shape for k,v in parts.items() if k!='WhoopBody'})
+    import FreeCAD as App
+    doc=settings.Document
+    doc.openTransaction('Whoop weight and print finish')
+    try:
+        if App.GuiUp and changed & {'colour','holder_colour','canopy_colour'}:
+            for role,obj in parts.items():
+                if printed_finish(previous,role)!=printed_finish(p,role):
+                    rgb,transparency=printed_finish(p,role)
+                    obj.ViewObject.ShapeColor=rgb;obj.ViewObject.Transparency=transparency
+        for key,label,value in (('DryMass','Estimated equipped mass without battery (g)',weights.dry_g),
+                                ('AUW','Estimated all-up weight including battery (g)',weights.auw_g)):
+            if key not in settings.PropertiesList:
+                settings.addProperty('App::PropertyFloat',key,'RotorForge',label);settings.setEditorMode(key,1)
+            setattr(settings,key,value)
+        settings.FrameMass=weights.printed_g
+        # Presentation models do not depend on printed finishes or masses.
+        # Migrate the stored signature only if the previous cache was complete.
+        drop=getattr(settings,'WhoopBatteryDrop',0.)
+        if _reference_cache_valid(settings,previous,drop,existing):
+            _store_reference_key(settings,_reference_key(p,drop))
+        settings.WhoopJSON=model.dump(p)
+        doc.recompute();doc.commitTransaction();return True
+    except Exception:
+        doc.abortTransaction();raise
+
+
 def refresh_display_references(settings,p):
     """Change presentation only; use the last built battery offset."""
     from .references import build_components
@@ -234,9 +325,20 @@ def refresh_display_references(settings,p):
     if drop is None:
         battery=existing.get('WhoopBattery');drop=0.
         if battery is not None and not battery.Shape.isNull():drop=max(0.,model.battery_top(p)-battery.Shape.BoundBox.ZMax)
+    previous=read(settings)
+    reset_visibility=previous.references!=p.references
+    if not p.references or (reset_visibility and _reference_cache_valid(settings,p,drop,existing)):
+        doc.openTransaction('Whoop reference visibility')
+        try:
+            if not p.references and _reference_key(previous,drop)!=_reference_key(p,drop):
+                for role,obj in existing.items():
+                    if not printable(role):doc.removeObject(obj.Name)
+                _organise_categories(settings,group);_store_reference_key(settings,'')
+            _set_reference_visibility(settings,p.references)
+            settings.WhoopJSON=model.dump(p);doc.commitTransaction();return
+        except Exception:doc.abortTransaction();raise
     canopy_obj=existing.get("WhoopCanopy")
     refs=build_components(p,drop,canopy_shape=canopy_obj.Shape if canopy_obj is not None else None)
-    reset_visibility=read(settings).references!=p.references
     doc.openTransaction('Whoop presentation references')
     try:
         import FreeCAD as App
@@ -246,19 +348,14 @@ def refresh_display_references(settings,p):
         for role,obj in existing.items():
             if not printable(role) and role not in refs:doc.removeObject(obj.Name)
         _organise_categories(settings,group)
+        _store_reference_key(settings,_reference_key(p,drop))
         settings.WhoopJSON=model.dump(p);doc.recompute();doc.commitTransaction()
     except Exception:doc.abortTransaction();raise
 
 
 def toggle_references(settings):
     p=read(settings);p.references=not p.references
-    doc=settings.Document;doc.openTransaction('Toggle Whoop references')
-    try:
-        for folder in _category_groups(settings).values():folder.ViewObject.Visibility=p.references
-        for role,obj in components(settings).items():
-            if not printable(role):obj.ViewObject.Visibility=p.references
-        settings.WhoopJSON=model.dump(p);doc.commitTransaction()
-    except Exception:doc.abortTransaction();raise
+    refresh_display_references(settings,p)
 
 
 def export(settings,destination,step=True,stl=True,json_file=True):
