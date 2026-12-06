@@ -1,41 +1,30 @@
+## v1.2.3 — Whoop structural reinforcement, camera mounting and performance
+
+### Whoop structure and motor supports
+- Add independent upper and lower duct rim thickness and reinforcement height, with separately tapered inlet/outlet flares. Adapt duct previews, attachment radii and clearance checks; migrate existing shared rim settings.
+- Add rounded triangle, rounded square and smooth lobed motor pad outlines. Align support landings to the owning motor's actual duct radius, correct ruled support corner correspondence and trim buried ends against the duct bore.
+- Allow one to four angled motor support pairs per motor and independent pair arrangement rotation, with mirrored motor orientation and unchanged screw positions. Preserve the existing three-pair arrangement and zero rotation in saved designs.
+- Anchor exterior structural connections at the lower duct rim. Allow link heights up to the duct height independently of motor-spoke and propeller-plane height limits, retaining exact component clearance checks.
+- Extend gap reinforcement to nine independently selectable regions with solid fill, crossed struts or both, adjustable reinforcement heights and separate crossed-strut width and height. Include matching top-view profiles.
+- Add optional post-to-bridge ties for each of the four inter-duct gaps, with adjustable width, height and blended junctions. Follow the actual bridge midpoint and elevation and verify overlap at both attachment points.
+
+### Battery holder and hardware references
+- Add independently selectable side and bottom battery holder reinforcement using solid fill, crossed struts or both, with adjustable flush infill thickness, strut width and optional wider AIO mounting webs. Keep reinforcement within the original retaining-band wall and floor envelope, preserving battery clearance and mounting axes.
+- Improve detailed LiPo references with rounded wrapped cells, foil ends, contrasting label panels and a generic flush contact termination within the original battery envelope.
+
+### FPV camera and canopy mounting
+- Add the fully parametric Twin-arch lens canopy alongside the sculpted and open structural styles. Include a scalloped four-point AIO mounting base, curved rear arches, front supports, adjustable rib width and thickness, rear arch curvature, base scallop depth and optional bottom collar flex slot.
+- Position Twin-arch rib feet near the front and rear mounting eyes independently of lens width and camera offset. Align landing profiles with the curved base, contain buried rib ends and taper the collar junctions while preserving screw access and camera installation clearance.
+- Add screwless lens-barrel press-fit retention for all three canopy styles, automatically selected for compatible screwless cameras such as the BETAFPV C03. Provide adjustable lens bore diameter and collar length; exclude camera-side screws from geometry and AUW in lens mode. Retain conventional side-screw retention for compatible cameras on the sculpted and open structural styles.
+- Use a smooth annular lens shoulder on the sculpted canopy and rounded, overlapping lens-collar connections to the actual camera-side ribs on the open structural canopy. Adapt the connections to camera position and barrel diameter while retaining the existing cage.
+- Keep rear VTX antenna mounting available on the sculpted and open structural canopies, with consistent AIO screwdriver clearance. Disable antenna mount controls and geometry for the Twin-arch canopy, including loaded designs.
+
+### Editor performance and validation
+- Isolate Modular and Whoop editor sessions and frame-specific reference visibility. Reuse valid reference shapes for visibility-only changes and avoid generating hidden presentation solids; keep printable geometry and optical clearance independent of reference display.
+- Optimize Whoop validation and motor-pad profile searches without changing generated coordinates. Reuse unchanged beam profiles between preview and exact build, draw only requested 2D preview components, update selected-link highlights independently and defer hidden previews.
+- Add colour-coded dimension and build feedback; retain exact CAD validation on demand. Reuse unchanged solid checks, previews, printed volumes and centre of gravity for repeated AUW calculations and material-density changes. Avoid rebuilding printable geometry for weight and printed-finish-only changes.
+
 ## v1.2.2 — Angled motor supports
-
-- Align twin-arch rib landing profiles with the scalloped base rails; contain buried rib ends within the foundation and taper collar ends into the annular wall. Preserve front/rear anchors, camera clearance, press fit and AIO fastener access.
-
-- Anchor the twin-arch rib feet near the front and rear AIO mounting eyes independently of lens width and camera offset. Taper the landings and follow the curved base while preserving screw access and press-fit geometry.
-
-- Keep the Twin-arch base clear of the camera envelope while preserving AIO mounting seats and exact clearance checks. Rear VTX antenna mounts are available only on the sculpted and open structural styles.
-
-- Anchor open structural canopy lens-collar shoulders to the actual camera-side ribs with rounded overlapping bridges, preserving the existing cage and screwless fit when the camera position or barrel diameter changes.
-
-- Add a twin-arch lens canopy with a scalloped four-point base, two curved rear ribs, short front supports, adjustable screwless lens collar. Retain sculpted and open structural styles.
-
-- Add lens-barrel retention to all three canopy styles, with automatic selection for the BETAFPV C03, a screwless press-fit collar, adjustable bore diameter and no camera-side mounting screws in lens mode.
-
-- Use a smooth annular lens shoulder on the sculpted canopy; preserve shared AIO fastener access consistently when attaching rear antenna sleeves.
-
-- Add optional post-to-bridge ties on each of the four inter-duct gaps, with adjustable width, height and blended junctions. Follow the actual bridge midpoint and elevation and check overlap at both landings.
-
-- Anchor exterior structural connections at the actual lower duct rim. Allow link heights up to the duct height independently of motor-spoke and propeller-plane height limits; trim buried ends against the revolved bore and retain exact component clearance checks.
-
-- Optimize Whoop validation and motor-pad profile searches without changing generated coordinates. Reuse unchanged beam profiles between preview and exact build, draw only requested 2D preview components, update selected-link highlights independently, and defer hidden previews. Preserve exact solid clearance checks and avoid rebuilding existing printable geometry for weight and printed-finish-only changes.
-
-- Isolate Modular and Whoop editor sessions and frame-specific reference visibility. Avoid regenerating hidden Whoop presentation solids and reuse valid reference shapes on visibility-only changes. Keep printable geometry and optical clearance calculations independent of reference display.
-
-- Add independently selectable side and bottom battery holder reinforcement (solid, crossed struts or combined), adjustable flush infill thickness and strut width, and optional wider AIO mounting webs. Keep reinforcement within the original retaining-band wall and floor envelope; preserve battery clearance and existing mounting axes.
-
-- Extend Whoop gap reinforcement to nine selectable regions with independent solid fill, crossed struts or combined styles. Add separate crossed-strut width and height, expanded reinforcement and structural support height controls, and matching top-view profiles.
-
-- Add independent angled-pair arrangement rotation around each motor centre, with mirrored motor orientation and unchanged screw positions. Existing projects retain zero pair rotation.
-
-- Add independently selectable 1–4 angled support pairs per motor; retain the original three-pair layout for existing projects. Check ruled motor support corner correspondence and use the owning motor for rim attachment.
-
-- Add colour-coded Whoop dimension and build feedback; retain exact CAD validation on demand. Reuse unchanged solid checks, previews and printed volumes / centre of gravity for repeated AUW calculations and material-density changes.
-- Improve detailed Whoop LiPo references with rounded wrapped cells, foil ends, contrasting label panels and a generic flush contact termination, within the original battery envelope.
-
-- Add rounded triangle, rounded square and smooth lobed motor pad outlines. Align angled support landings to the true duct radius and trim buried lower-rim ends without altering the exposed brace.
-
-- Separate upper and lower guard rim thickness and reinforcement height; taper the inlet/outlet flare independently of support attachment heights, and adapt guard previews, clearance checks and structural attachment radii to the resulting profile. Migrate shared rim settings from existing Whoop projects.
 
 - Add optional paired motor supports for three-hole motor mounting patterns in the Whoop Editor, with independent root and duct half-angles, adjustable root fillets and existing width, taper and vertical support controls. Keep the radial pattern as the default.
 
