@@ -458,10 +458,11 @@ def build(p,drop=0,*,by_component=False,canopy_shape=None):
                 cyl('WhoopFasteners',x,y,start,p.post_hole*.43,end-start)
                 head(x,y,end,p.post_hole*.86,hh,True)
                 continue
-            cyl('WhoopFasteners',x,y,z,rr,end-z+hh)
+            nut_h=m.aio_nut_height(p);nut_r=m.aio_nut_radius(p)
+            cyl('WhoopFasteners',x,y,z,rr,end-z+nut_h+p.aio_thread_extra)
             head(x,y,z-hh,p.post_hole*.86,hh,False)
-            hexagon=[(x+p.post_hole*.92*math.cos(i*math.tau/6),y+p.post_hole*.92*math.sin(i*math.tau/6)) for i in range(6)]
-            nut=g.prism(hexagon,end,hh).cut(g.cylinder(x,y,end-.02,rr,hh+.04));add('WhoopFastenerNuts',nut)
+            hexagon=[(x+nut_r*math.cos(i*math.tau/6),y+nut_r*math.sin(i*math.tau/6)) for i in range(6)]
+            nut=g.prism(hexagon,end,nut_h).cut(g.cylinder(x,y,end-.02,rr,nut_h+.04));add('WhoopFastenerNuts',nut)
         if m.separate_holder_screws(p):
             select('WhoopHolderScrews','WhoopFasteners')
             for x,y in m.battery_mounts(p).values():

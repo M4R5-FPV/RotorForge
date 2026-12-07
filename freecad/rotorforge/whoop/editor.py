@@ -28,7 +28,7 @@ PAGES=[('Layout','category-frame.svg',[
  ('Structure','category-structure.svg',[
  ('bridge_width','Default structural link width',.3,12,.1),('bridge_h','Default structural link height',.3,45,.1),('bridge_attach_z','Motor-link joint Z / underside overlap',0,30,.1),('vertical_curve','Vertical curvature (0–1)',0,1,.05),('junction_extra','Extra junction width',0,5,.1),('junction_length','Junction blend length',0,20,.1)]+[spec for k,label in model.INFILL_FIELDS for spec in ((k,label,True),(k+'_style','Reinforcement style',model.INFILL_STYLES))]+[('fill_h','Solid fill height',.2,45,.1),('fill_cross_width','Crossed strut width',.3,12,.1),('fill_cross_h','Crossed strut height / height above fill',.2,45,.1),('fill_z','Reinforcement base Z',-45,45,.1)]+[(k,label+' bridge tie',True) for k,label,_,_ in model.BRIDGE_TIE_FIELDS]+[('tie_width','Tie width',.3,12,.1),('tie_height','Tie height',.2,45,.1),('tie_flare','Extra junction width',0,5,.1)]),
  ('Electronics','category-hardware.svg',[
- ('aio_profile','AIO reference profile',tuple(fpv.AIOS)),('aio_pitch_x','Mounting pitch X',5,50,.1),('aio_pitch_y','Mounting pitch Y',5,50,.1),('aio_rotation','Board rotation (°)',-180,180,1),('aio_x','Board X offset',-45,45,.5),('aio_y','Board Y offset',-45,45,.5),('aio_w','Board envelope width',5,65,.1),('aio_l','Board envelope length',5,65,.1),('aio_h','Board envelope height',.5,20,.1),('post_d','Mounting post diameter',1,12,.1),('post_h','Mounting post height',.5,30,.1),('post_hole','Shared mounting clearance diameter',.5,5,.1),('aio_fastening','AIO / canopy fastening',model.AIO_FASTENING),('post_pilot_d','Plastic screw pilot diameter',.3,4,.05),('post_top_depth','Top screw engagement',.5,29,.1),('post_bottom_depth','Holder screw engagement',.5,29,.1)]+[(k,'AIO board attachment — '+name,True) for k,name in model.AIO_MOUNT_FIELDS]),
+ ('aio_profile','AIO reference profile',tuple(fpv.AIOS)),('aio_pitch_x','Mounting pitch X',5,50,.1),('aio_pitch_y','Mounting pitch Y',5,50,.1),('aio_rotation','Board rotation (°)',-180,180,1),('aio_x','Board X offset',-45,45,.5),('aio_y','Board Y offset',-45,45,.5),('aio_w','Board envelope width',5,65,.1),('aio_l','Board envelope length',5,65,.1),('aio_h','Board envelope height',.5,20,.1),('post_d','Mounting post diameter',1,12,.1),('post_h','Mounting post height',.5,30,.1),('post_hole','Shared mounting clearance diameter',.5,5,.1),('aio_fastening','AIO / canopy screw direction',model.AIO_FASTENING),('aio_nut_af','Top nut across flats (0 = automatic)',0,12,.1),('aio_nut_h','Top nut height (0 = automatic)',0,8,.1),('aio_thread_extra','Thread protrusion above nut',0,5,.1),('post_pilot_d','Plastic screw pilot diameter',.3,4,.05),('post_top_depth','Top screw engagement',.5,29,.1),('post_bottom_depth','Holder screw engagement',.5,29,.1)]+[(k,'AIO board attachment — '+name,True) for k,name in model.AIO_MOUNT_FIELDS]),
  ('Battery','category-battery.svg',[
  ('battery_enabled','Battery holder',True),('battery_mount','Holder construction',model.BATTERY_MOUNTS),('battery_auto_route','Route low braces around battery',True),('battery_w','Battery width',3,65,.1),('battery_l','Battery length',8,160,.5),('battery_h','Battery height',1,50,.1),('battery_clearance','Fit clearance per side',0,3,.05),('battery_wall','Holder wall thickness',.3,5,.1),('battery_band','Band width',.5,20,.1),('battery_spacing','Band centre spacing',1,100,.5),('battery_y','Longitudinal battery offset',-50,50,.5),('battery_mount_width','AIO mounting tab diameter',2,12,.1),('battery_tab_h','Mounting web thickness',.5,5,.1),('battery_head_gap','Screw head clearance below web',0,8,.1),('battery_tool_d','Screwdriver access diameter',.8,10,.1),('battery_side_reinforcement','Side reinforcement',model.BATTERY_REINFORCEMENT_STYLES),('battery_bottom_reinforcement','Bottom reinforcement',model.BATTERY_REINFORCEMENT_STYLES),('battery_side_extra','Side reinforcement thickness',.3,5,.1),('battery_bottom_extra','Bottom reinforcement thickness',.3,5,.1),('battery_cross_width','Crossed strut width',.3,10,.1),('battery_web_extra','Extra mounting web width',0,5,.1)]),
  ('Finishing','category-finishing.svg',[
@@ -52,7 +52,7 @@ GROUPS={
  'Guards':[('Dimensions','toolbar-new-whoop.svg',('clearance','wall','guard_height','guard_z','guard_lift')),('Profile and clearance','category-arms.svg',('inlet_flare','upper_rim_extra','upper_rim_height','outlet_flare','lower_rim_extra','lower_rim_height','aio_guard_relief'))],
  'Motors':[('Motor mounting','category-arms.svg',('motor_mount','motor_pad_shape','motor_pad_d','motor_pad_h','motor_pad_z','motor_pattern','motor_hole','motor_hole_layout','motor_rotation','motor_bore')),('Supports','category-frame.svg',('support_attachment','support_outer_height','support_outer_depth','support_pattern','support_pair_rotation','support_pair_count','support_pair_root_angle','support_pair_duct_angle','support_pair_fillet','support_count','support_layout','support_rotation','support_taper','support_width','support_tip_width','support_h','support_end_h','support_attach_z','support_sweep')),('Reinforcement','category-tpu.svg',('support_junctions','support_ribs','rib_width','rib_h')),('Motor protection','category-hardware.svg',('motor_tabs','motor_base_d','motor_tab_gap','motor_tab_wall','motor_tab_h','motor_tab_angle','motor_screw_protection','motor_head_d','motor_foot_wall','motor_foot_h'))],
  'Structure':[('Link defaults','category-arms.svg',('bridge_width','bridge_h','bridge_attach_z','vertical_curve','junction_extra','junction_length')),('Connections','category-frame.svg',()),('Gap reinforcement','category-tpu.svg',tuple(key for k,_ in model.INFILL_FIELDS for key in (k,k+'_style'))+('fill_h','fill_cross_width','fill_cross_h','fill_z')),('Post-to-bridge ties','category-structure.svg',tuple(k for k,_,_,_ in model.BRIDGE_TIE_FIELDS)+('tie_width','tie_height','tie_flare'))],
- 'Electronics':[('AIO board','category-hardware.svg',('aio_profile','aio_pitch_x','aio_pitch_y','aio_rotation','aio_x','aio_y','aio_w','aio_l','aio_h')),('Mounting','toolbar-hardware-references.png',('post_d','post_h','post_hole','aio_fastening','post_pilot_d','post_top_depth','post_bottom_depth')+tuple(k for k,_ in model.AIO_MOUNT_FIELDS))],
+ 'Electronics':[('AIO board','category-hardware.svg',('aio_profile','aio_pitch_x','aio_pitch_y','aio_rotation','aio_x','aio_y','aio_w','aio_l','aio_h')),('Mounting','toolbar-hardware-references.png',('aio_fastening','post_d','post_h','post_hole','aio_nut_af','aio_nut_h','aio_thread_extra','post_pilot_d','post_top_depth','post_bottom_depth')+tuple(k for k,_ in model.AIO_MOUNT_FIELDS))],
  'Battery':[('Battery and fit','category-battery.svg',('battery_enabled','battery_w','battery_l','battery_h','battery_clearance','battery_y')),('Holder','category-tpu.svg',('battery_mount','battery_auto_route','battery_wall','battery_band','battery_spacing','battery_mount_width','battery_tab_h','battery_head_gap','battery_tool_d')),('Reinforcement','category-tpu.svg',('battery_side_reinforcement','battery_bottom_reinforcement','battery_side_extra','battery_bottom_extra','battery_cross_width','battery_web_extra'))],
  'FPV':[('Camera','category-fpv.svg',('canopy_style','canopy_truss_retention','camera_profile','camera_w','camera_h','camera_d','camera_lens_d','camera_lens_l','camera_tilt','camera_x','camera_y','camera_z','camera_side_hole','camera_side_y','camera_side_z')),('Canopy','category-tpu.svg',('canopy_gap','canopy_wall','canopy_rail','canopy_strip_h','canopy_vent_scale','canopy_roof','canopy_lens_fit','canopy_tab_d','canopy_tab_h','canopy_fit','canopy_ring_l','canopy_arch_width','canopy_arch_depth','canopy_arch_curve','canopy_arch_base_curve','canopy_arch_split','canopy_hood_extra','canopy_hood_l','canopy_colour')),('VTX antenna','category-fpv.svg',('canopy_antenna','canopy_antenna_bore','canopy_antenna_wall','canopy_antenna_length','canopy_antenna_angle','canopy_antenna_position','canopy_antenna_side_entry','canopy_antenna_slot','canopy_antenna_zip_tie','canopy_antenna_zip_width','canopy_antenna_zip_depth')),('Virtual camera view','category-fpv.svg',())],
  'Finishing':[('Weight / AUW','category-finishing.svg',model.MASS_FIELDS),('Manufacturing','category-finishing.svg',('material','density','nozzle','extrusion','target_mass')),('Appearance','category-frame.svg',('colour','holder_colour','motor_colour','prop_colour','antenna_tip_colour','references')),('Detailed references','toolbar-hardware-references.png',tuple(k for k,_ in model.REFERENCE_FIELDS)+('detail_fasteners','motor_ref_d','motor_shaft_d','motor_bell_h','motor_neck_h','motor_ref_foot_h','motor_total_h','motor_shaft_h','prop_direction','aio_motor_connection','prop_blades','prop_hub_h','battery_cells'))]}
@@ -372,6 +372,9 @@ class WhoopDialog(QtWidgets.QDialog):
                     key,label,*limits=spec
                     if len(limits)==1 and isinstance(limits[0],tuple):
                         w=QtWidgets.QComboBox();w.addItems(list(limits[0]))
+                        if key=='aio_fastening':
+                            for i,value in enumerate(limits[0]):
+                                w.setItemData(i,value);w.setItemText(i,model.AIO_FASTENING_LABELS[value])
                         if key in model.APPEARANCE_FIELDS:
                             for index,finish_name in enumerate(limits[0]):
                                 rgb=finishes.swatch(key,finish_name)
@@ -390,6 +393,7 @@ class WhoopDialog(QtWidgets.QDialog):
                         w.valueChanged.connect(self.changed)
                     self.widgets[key]=w;f.addRow(label,w);self.field_labels[key]=f.labelForField(w);set_field_tip(f,w,FIELD_TIPS[key])
                 if name=='Electronics' and section_name=='Mounting':
+                    self.mount_stack_info=_label('');v.addWidget(self.mount_stack_info)
                     v.addWidget(_label('Select the three or four corners attached to the AIO board. Names follow the original diamond pattern as it rotates. All four frame posts and canopy seats remain; an unused corner receives an extended canopy spacer.'))
                 if name=='Finishing' and section_name=='Weight / AUW':
                     v.addWidget(_label('Enter measured weights in grams. Motors, propellers and fasteners are counted automatically. AIO includes integrated VTX/receiver; enter only a separate VTX above. Battery weight is independent of the printed holder; set zero for no battery. Camera and its screws are counted when a canopy is selected. Defaults are nominal allowances, not manufacturer specifications.'))
@@ -566,7 +570,7 @@ class WhoopDialog(QtWidgets.QDialog):
     def values(self):
         data={}
         for k,w in self.widgets.items():
-            if isinstance(w,QtWidgets.QComboBox):data[k]=w.currentText()
+            if isinstance(w,QtWidgets.QComboBox):data[k]=w.currentData() if k=='aio_fastening' else w.currentText()
             elif isinstance(w,QtWidgets.QCheckBox):data[k]=w.isChecked()
             else:data[k]=w.value()
         rows=[]
@@ -578,13 +582,15 @@ class WhoopDialog(QtWidgets.QDialog):
         # Never silently clamp a saved design to the controls' current ranges.
         for k,w in self.widgets.items():
             val=getattr(p,k)
-            if isinstance(w,QtWidgets.QComboBox) and w.findText(val)<0:raise ValueError('Unsupported value: '+k)
+            if isinstance(w,QtWidgets.QComboBox) and (w.findData(val) if k=='aio_fastening' else w.findText(val))<0:raise ValueError('Unsupported value: '+k)
             if hasattr(w,'minimum') and hasattr(w,'maximum') and not w.minimum()<=val<=w.maximum():raise ValueError('Saved value outside editor range: '+k)
         old=self._loading;self._loading=True
         try:
             for k,w in self.widgets.items():
                 val=getattr(p,k)
-                if isinstance(w,QtWidgets.QComboBox):w.setCurrentText(val)
+                if isinstance(w,QtWidgets.QComboBox):
+                    if k=='aio_fastening':w.setCurrentIndex(w.findData(val))
+                    else:w.setCurrentText(val)
                 elif isinstance(w,QtWidgets.QCheckBox):w.setChecked(val)
                 else:w.setValue(val)
             self._pick=None
@@ -733,7 +739,7 @@ class WhoopDialog(QtWidgets.QDialog):
         for k in ('support_count','support_layout','support_rotation'):set_visibility(k,not model.paired_support(p))
         set_visibility('support_attach_z',raised and not model.outer_support(p))
         for k in ('post_pilot_d','post_top_depth','mass_top_aio','mass_top_canopy'):set_visibility(k,model.top_fastening(p))
-        for k in ('mass_aio_fastener','mass_canopy_fastener'):set_visibility(k,not model.top_fastening(p))
+        for k in ('mass_aio_fastener','mass_canopy_fastener','aio_nut_af','aio_nut_h','aio_thread_extra'):set_visibility(k,not model.top_fastening(p))
         for k in ('post_bottom_depth','mass_holder_screw'):set_visibility(k,model.separate_holder_screws(p))
         set_visibility('support_tip_width',p.support_taper)
         set_visibility('support_end_h',(raised or model.outer_support(p)) and p.support_taper)
@@ -767,10 +773,21 @@ class WhoopDialog(QtWidgets.QDialog):
         self.update_weight(p)
         self._refresh_status(p,errors,warnings)
         self.generate.setEnabled(not errors)
+    def _update_mount_stack(self,p):
+        exact=self._assembly is not None and self._signature==model.geometry_signature(p)
+        drop=self._assembly.battery_drop if exact else 0.
+        fmt=lambda n:length(n,bool(self.units.currentIndex()),'.2f')
+        spans=model.aio_fastener_spans(p,drop)
+        values=' · '.join(key+': '+fmt(n) for key,n in spans.items())
+        mode=('Top-down: blind frame pilots, no nuts.' if model.top_fastening(p) else
+              'Bottom-up: through-holes, nuts above the AIO/canopy. Nut AF '+fmt(model.aio_nut_radius(p)*math.sqrt(3))+'; height '+fmt(model.aio_nut_height(p))+'.')
+        if model.separate_holder_screws(p):mode+=' Separate underside holder screws: '+fmt(p.battery_tab_h+drop+p.post_bottom_depth)+'.'
+        self.mount_stack_info.setText(mode+'\nNominal screw shaft lengths (under head): '+values+'\n'+('Includes calculated holder offset. ' if exact else 'Before exact CAD holder offset. ')+'Verify actual grommet, washer and thread engagement; round to a suitable available screw length.')
     def _refresh_status(self,p,errors=None,warnings=None):
         if errors is None:errors,warnings=self._validation(p)
         sig=model.geometry_signature(p)
         exact_ok=self._body is not None and sig==self._signature
+        self._update_mount_stack(p)
         failed=self._exact_failure if self._exact_failure and self._exact_failure[0]==sig else None
         if self._exact_failure and not failed:self._exact_failure=None
         self._set_summary_state(not errors and not failed)

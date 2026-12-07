@@ -144,28 +144,25 @@ def _battery_holder(p, drop=0., body=None, integrated=False):
                 # extends below the seat; do not modify the frame or axes.
                 if _clash(collar,body)>1e-5:collar=refined(collar.cut(body))
             pieces.append(collar)
-    # Fill the original side/floor wall bays without expanding the holder; preserve tool access.
-    extra=[]
+    # Fill the original side/floor wall bays without expanding the holder.
+    # The retaining bands and reinforcement below the mounting web are
+    # structural material, not part of the shared AIO fastener stack.
     for plane,pts,start,depth in model.battery_reinforcement_layers(p):
-        if plane=='XY':extra.append(prism(pts,start-drop,depth))
+        if plane=='XY':pieces.append(prism(pts,start-drop,depth))
         else:
             vs=[V(start,y,z-drop) for y,z in pts];vs.append(vs[0])
-            extra.append(P.Face(P.makePolygon(vs)).extrude(V(depth,0,0)))
+            pieces.append(P.Face(P.makePolygon(vs)).extrude(V(depth,0,0)))
     shape=fuse(pieces)
-    if extra:
-        reinforcement=fuse(extra)
-        if not (model.top_fastening(p) and integrated):
-            bottom=reinforcement.BoundBox.ZMin-.1
-            access=[cylinder(x,y,bottom,p.battery_tool_d/2,flange-p.battery_tab_h-bottom+.05)
-                    for x,y in model.battery_mounts(p).values()
-                    if flange-p.battery_tab_h>bottom]
-            if access:reinforcement=refined(reinforcement.cut(fuse(access)))
-        if not reinforcement.isNull() and reinforcement.Volume>1e-8:
-            shape=fuse([shape,reinforcement])
-    # Bore each holder before integration. Coincident face-only unions
-    # and long motor cutters across unrelated holder geometry are avoided.
-    cuts=[cylinder(x,y,floor-.2,p.post_hole/2,-floor+.5) for x,y in model.battery_mounts(p).values()]
-    if not (model.top_fastening(p) and integrated):shape=refined(shape.cut(fuse(cuts)))
+    # A screw head seats on the underside of the mounting web, not on the
+    # LiPo floor. Cut only the web and any raised collar. In particular,
+    # do not drill a shaft or a driver-access tunnel through the bands or
+    # reinforcement. Obstructed tool access is reported by validation.
+    if not (model.top_fastening(p) and integrated):
+        bore_start=flange-p.battery_tab_h
+        bore_end=.28 if integrated else .1
+        cuts=[cylinder(x,y,bore_start,p.post_hole/2,bore_end-bore_start)
+              for x,y in model.battery_mounts(p).values()]
+        shape=refined(shape.cut(fuse(cuts)))
     if not _valid_solid(shape):raise ValueError('Battery holder geometry is invalid or disconnected. Check band spacing, wall thickness and AIO mounting tab diameter.')
     return shape
 

@@ -103,15 +103,15 @@ def aio_access(p,x,y,top,*,cut=False):
     land=seat(p)+p.canopy_tab_h
     if m.top_fastening(p):
         # Vertical insertion path for the actual head and screwdriver.
-        return g.cylinder(x,y,land,p.post_hole*.86+(.22 if cut else .12),max(1,top-land+.5))
+        return g.cylinder(x,y,land,m.aio_access_radius(p,cut),max(1,top-land+.5))
     rear=min(v for u,v in mount_points(p).values())
     if p.canopy_style==m.SCULPTED_CANOPY and abs(y-rear)<1e-6:
         # Match the nut envelope used by references.build, with a small
         # wrench clearance. Open the shallow pocket toward the perimeter.
-        r=p.post_hole*.92+.25
-        h=min(.65,p.post_hole*.35)+.35
+        r=m.aio_nut_radius(p)+.25
+        h=m.aio_nut_height(p)+max(.35,p.aio_thread_extra+.1)
         return g.prism(_capsule((x,y),(x,y-2*r-p.canopy_tab_d),r),land,h)
-    return g.cylinder(x,y,land,p.canopy_tab_d/2+(.3 if cut else .1),max(1,top-land+(.0 if cut else .5)))
+    return g.cylinder(x,y,land,m.aio_access_radius(p,cut),max(1,top-land+(.0 if cut else .5),m.aio_nut_height(p)+p.aio_thread_extra+.1))
 
 
 def finish(p,upper,foundation,insert,thickness,*,side_screws=True):

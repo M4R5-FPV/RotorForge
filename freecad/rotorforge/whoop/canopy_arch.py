@@ -58,7 +58,7 @@ def _root(p,paths,sign,front):
               extent*(.26 if front else .20))
     wanted_y=cy+direction*max(0,extent-inset)
     wanted_x=cx+sign*max(p.canopy_arch_width*.72,p.canopy_arch_split/2+p.canopy_arch_width*.38)
-    driver=p.post_hole*.86+.22 if m.top_fastening(p) else p.canopy_tab_d/2+.3
+    driver=m.aio_access_radius(p,cut=True)
     foot_w=p.canopy_arch_width*.38
     candidates=[]
     for path in paths:

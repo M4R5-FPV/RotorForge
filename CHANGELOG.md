@@ -9,6 +9,8 @@
 - Add optional post-to-bridge ties for each of the four inter-duct gaps, with adjustable width, height and blended junctions. Follow the actual bridge midpoint and elevation and verify overlap at both attachment points.
 
 ### Battery holder and hardware references
+- Limit AIO fastener clearance holes to the battery holder mounting tabs and collars, preserving the retaining bands, floor and reinforcement. Report obstructed underside tool access without drilling through the battery cradle.
+- Clarify the AIO / canopy screw direction selector with explicit top-down plastic screws and bottom-up through-screws with top nuts. Preserve existing project values; show nominal shaft lengths, adjustable top nut dimensions and protrusion, and consistent canopy fastener access.
 - Add independently selectable side and bottom battery holder reinforcement using solid fill, crossed struts or both, with adjustable flush infill thickness, strut width and optional wider AIO mounting webs. Keep reinforcement within the original retaining-band wall and floor envelope, preserving battery clearance and mounting axes.
 - Improve detailed LiPo references with rounded wrapped cells, foil ends, contrasting label panels and a generic flush contact termination within the original battery envelope.
 

@@ -40,7 +40,7 @@ def rear_bridge(p):
     # fastener. Include the sleeve and tie shoulders in the projected envelope.
     x=p.aio_x+p.camera_x;depth=web*.75
     sn,cs=math.sin(angle),math.cos(angle)
-    driver=p.post_hole*.86+.12 if m.top_fastening(p) else p.canopy_tab_d/2+.1
+    driver=m.aio_access_radius(p)
     def clear_rectangle(x0,x1,y0,y1):
         for sx,sy in mount_points(p).values():
             dx=max(x0-sx,0.,sx-x1);dy=max(y0-sy,0.,sy-y1)

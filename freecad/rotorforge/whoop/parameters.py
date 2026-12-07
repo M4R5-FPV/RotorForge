@@ -53,6 +53,8 @@ PROFILES = ('Flat', 'Print-optimized ramp', 'Curved')
 SUPPORT_PATTERNS = ('Radial', 'Angled pairs')
 SUPPORT_ATTACHMENTS = ('Lower rim (automatic)', 'Outer duct wall')
 AIO_FASTENING = ('Through screws and nuts', 'Top screws into plastic')
+# Stable serialized values; display wording is independent of existing projects.
+AIO_FASTENING_LABELS = dict(zip(AIO_FASTENING, ('Bottom-up screws + top nuts', 'Top-down screws into plastic')))
 BATTERY_MOUNTS = ('Screw-on (shared AIO holes)', 'Integrated')
 BATTERY_REINFORCEMENT_STYLES = ('None',) + INFILL_STYLES
 SCULPTED_CANOPY='Sculpted canopy'
@@ -211,6 +213,9 @@ class Parameters:
     post_pilot_d: float=1.2
     post_top_depth: float=1.5
     post_bottom_depth: float=1.0
+    aio_nut_af: float=0.0  # across flats; zero keeps the original scaled reference
+    aio_nut_h: float=0.0  # zero keeps the original scaled reference
+    aio_thread_extra: float=0.0  # additional shaft beyond the nut
     bridge_width: float=1.5
     bridge_h: float=1.2
     links: list=field(default_factory=defaults_links)
@@ -490,6 +495,32 @@ def lens_fit_radius(p):
     return (p.camera_lens_d+p.canopy_lens_fit)/2
 
 def top_fastening(p): return p.aio_fastening==AIO_FASTENING[1]
+
+def aio_nut_radius(p):
+    return p.aio_nut_af/math.sqrt(3) if p.aio_nut_af>0 else p.post_hole*.92
+
+
+def aio_nut_height(p):
+    return p.aio_nut_h if p.aio_nut_h>0 else min(.65,p.post_hole*.35)
+
+
+def aio_access_radius(p,cut=False):
+    if top_fastening(p):return p.post_hole*.86+(.22 if cut else .12)
+    return max(p.canopy_tab_d/2,aio_nut_radius(p)) + (.3 if cut else .1)
+
+
+def aio_fastener_spans(p,drop=0.):
+    """Nominal shaft lengths under the head, by axis (excluding head)."""
+    top=top_fastening(p)
+    axes=top_fastener_posts(p) if top else shared_fastener_posts(p)
+    lower=-p.battery_tab_h-drop if p.battery_enabled else 0.
+    result={}
+    for key in axes:
+        land=p.post_h+(p.aio_h if key in aio_posts(p) else 0.)
+        if p.canopy_style!='None':land=p.post_h+p.aio_h+p.canopy_gap+p.canopy_tab_h
+        result[key]=(land-(p.post_h-p.post_top_depth) if top else land-lower+aio_nut_height(p)+p.aio_thread_extra)
+    return result
+
 
 def separate_holder_screws(p):
     return top_fastening(p) and p.battery_enabled and p.battery_mount==BATTERY_MOUNTS[0]
@@ -1734,10 +1765,21 @@ def battery_tool_blocked(p,x,y):
     """Conservative check of vertical access from below with battery removed."""
     a=p.battery_w/2+p.battery_clearance;t=p.battery_wall
     r=p.battery_tool_d/2
-    # Each U band spans the entire width at its bottom.
+    # Each U band spans the entire width at its bottom. Neither the bands
+    # nor lower reinforcement are drilled to create screwdriver access.
     for cy in battery_stations(p):
         dx=max(0,abs(x)-(a+t));dy=max(0,abs(y-cy)-p.battery_band/2)
         if math.hypot(dx,dy)<r-.00001:return True
+    # Conservatively project reinforcement below the mounting web onto XY.
+    for plane,pts,start,depth in battery_reinforcement_layers(p):
+        if plane=='XY':
+            if start>=-p.battery_tab_h:continue
+            footprint=pts
+        else:
+            if min(z for _,z in pts)>=-p.battery_tab_h:continue
+            lo,hi=min(y for y,_ in pts),max(y for y,_ in pts)
+            footprint=[(start,lo),(start+depth,lo),(start+depth,hi),(start,hi)]
+        if pad_edge_clearance(footprint,x,y)>-r+.00001:return True
     return False
 
 def anchor_choices():
@@ -1887,6 +1929,12 @@ def _validation_result(p):
         if p.post_top_depth<.5 or p.post_top_depth>p.post_h-.4:errors.append('Top screw engagement must leave at least 0.4 mm of post below its pilot.')
         if separate_holder_screws(p) and (p.post_bottom_depth<.5 or p.post_top_depth+p.post_bottom_depth>p.post_h-.4+1e-8):errors.append('Opposing holder and AIO pilot holes need at least 0.4 mm of solid post between them. Increase post height or shorten engagement.')
         warnings.append('Top-driven screws: match pilot diameter and engagement to the actual plastic screw and material. Threads are not modelled. Verify pull-out strength; the sculpted shell may require a real driver access opening.')
+    else:
+        if not 0<=p.aio_nut_af<=12 or not 0<=p.aio_nut_h<=8 or not 0<=p.aio_thread_extra<=5:errors.append('Nut width, nut height or thread protrusion is out of range.')
+        if aio_nut_radius(p)*math.cos(math.pi/6)<=p.post_hole*.43:errors.append('Nut across-flats size must exceed the screw shaft diameter.')
+        if p.canopy_style!='None' and aio_nut_radius(p)>p.canopy_tab_d/2:warnings.append('Top nuts extend beyond the canopy mounting seats. Verify bearing area or increase the mounting tab diameter.')
+        if p.canopy_style=='None' and p.aio_nut_af>0 and aio_nut_radius(p)>p.post_d/2:warnings.append('Top nut extends beyond the frame post radius; verify the AIO grommet or washer bearing surface.')
+        warnings.append('Bottom-up screws: install through the frame and AIO/canopy, then secure with nuts on top. Verify actual nut dimensions, thread engagement and underside tool access.')
     if len(aio_posts(p))<3:errors.append('Select at least three AIO board mounting points. All four frame and canopy mounts remain available.')
     if unused_aio_posts(p):
         if len(board_corners(p))<3:errors.append('AIO corner clearance leaves no board footprint.')
@@ -2093,8 +2141,8 @@ def _validation_result(p):
         if p.battery_tool_d<p.post_hole:errors.append('Screw access diameter must be at least the AIO mounting hole diameter.')
         if p.battery_spacing<p.battery_band:errors.append('Battery bands overlap.')
         for name,(x,y) in battery_mounts(p).items():
-            if battery_tool_blocked(p,x,y):warnings.append(f'{name} AIO screw access may be obstructed by a battery band. Adjust band spacing or battery position; check with the actual tool.')
-        if p.battery_mount=='Integrated':warnings.append('Integrated battery holder: check supports and bridging in your slicer. AIO mounting through-holes remain open.')
+            if (not top_fastening(p) or separate_holder_screws(p)) and battery_tool_blocked(p,x,y):warnings.append(f'{name} AIO screw access may be obstructed by a battery band or reinforcement. The holder is not drilled for access. Adjust band spacing, battery position or reinforcement; check with the actual tool.')
+        if p.battery_mount=='Integrated':warnings.append('Integrated battery holder: check supports and bridging in your slicer. '+('AIO posts retain blind top pilots.' if top_fastening(p) else 'AIO mounting through-holes remain open.'))
         if not top_fastening(p):warnings.append('Shared AIO through-holes: use suitable through-fasteners and compatible nuts or existing AIO hardware; do not rely on threads in printed plastic. Verify head clearance, board/grommet stack height, and screw length.')
     if min(p.wall,p.support_width,p.support_tip_width if p.support_taper else p.support_width,p.bridge_width,p.rib_width if p.rib_h and (p.support_ribs or any(row["rib"] for row in p.links)) and p.rib_width>0 else p.wall)<p.extrusion: warnings.append('One or more features are thinner than a single extrusion path.')
     if p.prop>51: warnings.append('Larger fully printed frames need independent rigidity, vibration and impact testing; this is not structural certification.')
