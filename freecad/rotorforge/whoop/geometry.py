@@ -112,6 +112,83 @@ def _clash(a,b):
     return 0. if common.isNull() else _shape_volume(common)
 
 
+def _battery_holder_cavity(p,drop=0.):
+    """Full open channel bounded by the U-band inner faces and floor.
+
+    Extend to both ends of the holder or battery fit space, whichever is
+    longer. The opening is at the mounting flange, not the battery top;
+    preserve the entire wall thickness and material below the inner floor.
+    """
+    a=p.battery_w/2+p.battery_clearance
+    lo,hi=model.battery_stations(p)
+    y0=min(lo-p.battery_band/2,p.battery_y-p.battery_l/2-p.battery_clearance)
+    y1=max(hi+p.battery_band/2,p.battery_y+p.battery_l/2+p.battery_clearance)
+    floor=model.battery_top(p)-p.battery_h-p.battery_clearance-drop
+    return box(-a,y0,floor,2*a,y1-y0,-drop-floor)
+
+
+def _cut_strut_at_stop(shape,stop):
+    if _clash(shape,stop)<=1e-8:return shape
+    cut=shape.cut(stop)
+    if cut.isNull() or _shape_volume(cut)<=1e-8:return None
+    cut=refined(cut)
+    if not _shape_valid(cut) or _clash(cut,stop)>1e-5:
+        raise ValueError('Motor strut LiPo holder stop cut could not be constructed. Check individual strut dimensions.')
+    return cut
+
+
+def _trim_motor_group(shapes,cavity,p,beam):
+    """Trim a spoke and all its optional ribs/blends using one stop.
+
+    Keep the portion anchored at the motor pad. Discard distal islands
+    even if they could later fuse to another frame member: they no longer
+    serve as that motor's support. No change to uncut supports.
+    """
+    if not any(_clash(s,cavity)>1e-8 for s in shapes):return shapes
+    cb=_shape_bounds(cavity)
+    z0=min([cb.ZMin]+[_shape_bounds(s).ZMin-.1 for s in shapes])
+    z1=max([cb.ZMax]+[_shape_bounds(s).ZMax+.1 for s in shapes])
+    stop=box(cb.XMin,cb.YMin,z0,cb.XLength,cb.YLength,z1-z0)
+    x,y=model.support_motor_center(p,beam)
+    # The complete pad envelope identifies the inboard root independent of
+    # the selected pad outline or root angle. Do not select by volume.
+    root=cylinder(x,y,model.pad_bottom(p)-.01,p.motor_pad_d/2+.01,p.motor_pad_h+.02)
+    parts=[]
+    for s in shapes:
+        c=_cut_strut_at_stop(s,stop)
+        if c is None:continue
+        parts.extend(c.Solids if len(c.Solids)>1 else [c])
+    keep=[s for s in parts if _clash(s,root)>1e-7]
+    pending=[s for s in parts if not any(s is k for k in keep)]
+    # Ribs and blends that overlap a retained spoke are structural too.
+    while pending and keep:
+        joined=[s for s in pending if any(_clash(s,k)>1e-7 for k in keep)]
+        if not joined:break
+        keep.extend(joined);pending=[s for s in pending if not any(s is k for k in joined)]
+    if not keep:
+        raise ValueError('LiPo holder stop removes the motor-side strut root. Check strut angle or holder width.')
+    return keep
+
+
+def _integrated_union(body,holder):
+    """Try exact union first, then a small kernel tolerance for coincident faces.
+
+    Do not remove intersecting holder material or add a bridge to hide a
+    disconnected design. Retain the raw result if refinement is defective.
+    """
+    for tolerance in (None,1e-6,1e-5):
+        try:
+            raw=body.multiFuse([holder]) if tolerance is None else body.multiFuse([holder],tolerance)
+            if _valid_solid(raw):
+                clean=refined(raw)
+                return clean if _valid_solid(clean) else raw
+            clean=refined(raw)
+            if _valid_solid(clean):return clean
+        except Exception:
+            continue
+    raise ValueError('Integrated battery holder cannot form one valid solid with the main frame. Check mounting tab/post overlap and individual strut intersections.')
+
+
 def _battery_holder(p, drop=0., body=None, integrated=False):
     """Build bands as single U-section extrusions, then join the web.
 
@@ -334,8 +411,9 @@ def _clean_exterior_ducts(p,body):
     if model.underside_joint(p):return body  # intact guards and pre-trimmed structural components
     else:
         tops=[model.pad_bottom(p)+p.motor_pad_h+(p.motor_tab_h if p.motor_tabs else 0.)]
-        for beam,z1,z2,h2 in model.beam_specs(p):
-            tops.append(max(z1+beam[5],z2+h2)+(p.rib_h if beam[-1] else 0.))
+        for i,(beam,z1,z2,h2) in enumerate(model.beam_specs(p)):
+            q=model.support_context(p,i)
+            tops.append(max(z1+beam[5],z2+h2)+(q.rib_h if beam[-1] else 0.))
         start=max(lo,*tops)
     if start>=hi-1e-6:return body
     # Rebuild the inner surface from the original analytic guard, instead
@@ -690,11 +768,17 @@ def _build_frame_assembly(p):
     # The pads themselves and optional tabs/feet are added after trimming.
     base=model.pad_bottom(p);seat=base+p.motor_pad_h
     pad_clearances=[]
-    zlo=min(base,model.guard_bottom(p),0.)-max(p.rib_h,p.motor_pad_h,1.)-1.
-    zhi=max(p.prop_z,p.post_h,seat,model.guard_bottom(p)+p.guard_height)+p.rib_h+2.
+    local_rib=max([p.rib_h]+[model.support_context(p,i).rib_h for i in range(len(ms)*model.supports_per_motor(p))])
+    zlo=min(base,model.guard_bottom(p),0.)-max(local_rib,p.motor_pad_h,1.)-1.
+    zhi=max(p.prop_z,p.post_h,seat,model.guard_bottom(p)+p.guard_height)+local_rib+2.
     for x,y in ms.values():
         pad_clearances.extend((cylinder(x,y,seat,p.motor_pad_d/2,zhi-seat),
                                cylinder(x,y,zlo,p.motor_pad_d/2,base-zlo)))
+    # Trim only edited motor supports (including their root blends and ribs),
+    # never the AIO posts, holder, motor pads, or unrelated structural links.
+    battery_cutter=_battery_holder_cavity(p) if p.battery_enabled and p.battery_mount=='Integrated' and p.support_overrides else None
+    trim_motor=False
+    cavity_split_ids=set()
     def add_strut(shape):
         bb=_shape_bounds(shape)
         for cutter in pad_clearances:
@@ -705,22 +789,46 @@ def _build_frame_assembly(p):
             if _clash(shape,cutter)>1e-7:shape=refined(shape.cut(cutter))
         if not shape.isNull() and _shape_volume(shape)>1e-8:
             pieces.append(shape)
+            if trim_motor and len(shape.Solids)>1:cavity_split_ids.add(id(shape))
             return shape
         return None
     for i,(beam,z1,z2,h2) in enumerate(model.beam_specs(p)):
+        q=model.support_context(p,i)
+        trim_motor=(battery_cutter is not None and i<len(ms)*model.supports_per_motor(p) and q is not p)
         a,b,w1,w2,bend,h,rib=beam
         outside=model.outer_support(p) and i<len(ms)*model.supports_per_motor(p)
-        if outside:
+        if trim_motor:
             try:
-                add_strut(outer_support_brace(p,beam))
-                for blend in outer_pad_fillets(p,beam):add_strut(blend)
-                if rib and p.rib_width>0 and p.rib_h>0:add_strut(outer_support_brace(p,beam,True))
+                group=[]
+                if outside:
+                    group.append(outer_support_brace(q,beam))
+                    group.extend(outer_pad_fillets(q,beam))
+                    if rib and q.rib_width>0 and q.rib_h>0:group.append(outer_support_brace(q,beam,True))
+                else:
+                    if model.paired_support(p):group.extend(outer_pad_fillets(q,beam))
+                    if p.structure_profile=='Flat':
+                        group.append(prism(model.beam_polygon(a,b,w1,w2,bend),0,h))
+                        if rib and q.rib_width>0 and q.rib_h>0:
+                            group.append(prism(model.beam_polygon(a,b,min(w1,q.rib_width),min(w2,q.rib_width),bend),h-.05,q.rib_h+.05))
+                    else:
+                        group.append(raised_beam(q,beam,z1,z2,h2))
+                        if rib and q.rib_width>0 and q.rib_h>0:group.append(raised_beam(q,beam,z1,z2,h2,True))
+                for shape in _trim_motor_group(group,battery_cutter,q,beam):add_strut(shape)
             except Exception as exc:
                 motor=list(ms)[i//model.supports_per_motor(p)]
-                raise ValueError(f'{motor} exterior support {i%model.supports_per_motor(p)+1}: could not construct the selected brace (height {p.support_outer_height:g} mm, depth {p.support_outer_depth:g} mm). {exc}') from exc
+                raise ValueError(f'{motor} support {i%model.supports_per_motor(p)+1}: {exc}') from exc
+            continue
+        if outside:
+            try:
+                add_strut(outer_support_brace(q,beam))
+                for blend in outer_pad_fillets(q,beam):add_strut(blend)
+                if rib and q.rib_width>0 and q.rib_h>0:add_strut(outer_support_brace(q,beam,True))
+            except Exception as exc:
+                motor=list(ms)[i//model.supports_per_motor(p)]
+                raise ValueError(f'{motor} exterior support {i%model.supports_per_motor(p)+1}: could not construct the selected brace (height {q.support_outer_height:g} mm, depth {q.support_outer_depth:g} mm). {exc}') from exc
             continue
         if model.paired_support(p) and i<len(ms)*model.supports_per_motor(p):
-            for blend in outer_pad_fillets(p,beam):add_strut(blend)
+            for blend in outer_pad_fillets(q,beam):add_strut(blend)
         n=len(ms)*model.supports_per_motor(p)
         if i>=n and model.exterior_duct_link(p.links[i-n]):
             # Flat and raised profiles share the flush lower-rim rule.
@@ -728,20 +836,20 @@ def _build_frame_assembly(p):
             # existing section builder. The rib follows the same bore trim.
             if p.structure_profile=='Flat' and abs(z1-z2)<1e-8:
                 parent=add_exterior_link(prism(model.beam_polygon(a,b,w1,w2,bend),z1,h))
-                if rib and p.rib_width>0 and p.rib_h>0:
-                    add_exterior_link(prism(model.beam_polygon(a,b,min(w1,p.rib_width),min(w2,p.rib_width),bend),z1+h-.05,p.rib_h+.05))
+                if rib and q.rib_width>0 and q.rib_h>0:
+                    add_exterior_link(prism(model.beam_polygon(a,b,min(w1,q.rib_width),min(w2,q.rib_width),bend),z1+h-.05,q.rib_h+.05))
             else:
-                parent=add_exterior_link(raised_beam(p,beam,z1,z2,h2))
-                if rib and p.rib_width>0 and p.rib_h>0:add_exterior_link(raised_beam(p,beam,z1,z2,h2,True))
+                parent=add_exterior_link(raised_beam(q,beam,z1,z2,h2))
+                if rib and q.rib_width>0 and q.rib_h>0:add_exterior_link(raised_beam(q,beam,z1,z2,h2,True))
             if i-n in tie_indices:tie_bridges[i-n]=parent
             continue
         if p.structure_profile=='Flat':
             add_strut(prism(model.beam_polygon(a,b,w1,w2,bend),0,h))
-            if rib and p.rib_width>0 and p.rib_h>0:
-                add_strut(prism(model.beam_polygon(a,b,min(w1,p.rib_width),min(w2,p.rib_width),bend),h-.05,p.rib_h+.05))
+            if rib and q.rib_width>0 and q.rib_h>0:
+                add_strut(prism(model.beam_polygon(a,b,min(w1,q.rib_width),min(w2,q.rib_width),bend),h-.05,q.rib_h+.05))
         else:
-            add_strut(raised_beam(p,beam,z1,z2,h2))
-            if rib and p.rib_width>0 and p.rib_h>0:add_strut(raised_beam(p,beam,z1,z2,h2,True))
+            add_strut(raised_beam(q,beam,z1,z2,h2))
+            if rib and q.rib_width>0 and q.rib_h>0:add_strut(raised_beam(q,beam,z1,z2,h2,True))
     for name,(x,y) in ms.items():
         if p.motor_pad_shape=='Round':pieces.append(cylinder(x,y,base,p.motor_pad_d/2,p.motor_pad_h))
         else:pieces.append(prism([(x+u,y+v) for u,v in model.pad_outline(p,name)],base,p.motor_pad_h))
@@ -760,7 +868,8 @@ def _build_frame_assembly(p):
                 pieces.append(foot)
     cuts=[]
     if shields:
-        pieces=[_clip_to_guard_shields(shape,shields,'Frame structural component') for shape in pieces]
+        pieces=[_clip_to_guard_shields(shape,shields,'Frame structural component',
+                                       allow_disconnected=id(shape) in cavity_split_ids) for shape in pieces]
     body=fuse(guards+pieces)
     # The tie is an independent loft with deliberately widened ends. Check
     # each landing against its actual solid, not only the fused frame.
@@ -798,6 +907,8 @@ def _build_frame_assembly(p):
         body=candidate
     top=max(p.prop_z,p.post_h,p.motor_pad_h,p.bridge_h+p.rib_h,p.support_h+p.rib_h)+2
     bottom=min(-.1,base-.1,model.guard_bottom(p)-.1)
+    if p.support_overrides:
+        bb=_shape_bounds(body);top=max(top,bb.ZMax+.2);bottom=min(bottom,bb.ZMin-.1)
     fill_bounds=model.infill_bounds(p)
     if tie_top is not None:
         # Include tie material in all existing screw and motor bore cuts.
@@ -863,12 +974,10 @@ def _build_frame_assembly(p):
         raise ValueError('Battery intersects the main frame even after underside clearance adjustment.')
     if integrated:
         if shields:holder=_clip_to_guard_shields(holder,shields,'Integrated battery holder')
-        combined=fuse([body,holder])
+        combined=_integrated_union(body,holder)
         if model.outer_support(p):combined=_clean_exterior_ducts(p,combined)
         if not _valid_solid(combined):
-            # Refine after the two independently valid parts have been
-            # fused. Never return an invalid or disconnected result.
-            raise ValueError('Integrated battery holder cannot form one valid solid with the main frame. Check shared mounting tab / post overlap; the main frame and holder are valid separately.')
+            raise ValueError('Integrated frame lost its connected solid during duct clearance cleanup.')
         for role,ref in refs.items():
             overlap=_clash(combined,ref)
             if overlap>1e-5:raise ValueError(f'Integrated frame intersects {role.removeprefix("Whoop")} envelope ({overlap:.3f} mm³).')

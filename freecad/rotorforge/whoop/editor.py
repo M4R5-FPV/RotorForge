@@ -50,7 +50,7 @@ PAGES[-1][2].extend([
 GROUPS={
  'Layout':[('Motor layout', 'category-frame.svg',('front_spacing','rear_spacing','length','front_shift','rear_shift','prop','prop_z')),('Construction','category-arms.svg',('structure_profile','smooth_struts'))],
  'Guards':[('Dimensions','toolbar-new-whoop.svg',('clearance','wall','guard_height','guard_z','guard_lift')),('Profile and clearance','category-arms.svg',('inlet_flare','upper_rim_extra','upper_rim_height','outlet_flare','lower_rim_extra','lower_rim_height','aio_guard_relief'))],
- 'Motors':[('Motor mounting','category-arms.svg',('motor_mount','motor_pad_shape','motor_pad_d','motor_pad_h','motor_pad_z','motor_pattern','motor_hole','motor_hole_layout','motor_rotation','motor_bore')),('Supports','category-frame.svg',('support_attachment','support_outer_height','support_outer_depth','support_pattern','support_pair_rotation','support_pair_count','support_pair_root_angle','support_pair_duct_angle','support_pair_fillet','support_count','support_layout','support_rotation','support_taper','support_width','support_tip_width','support_h','support_end_h','support_attach_z','support_sweep')),('Reinforcement','category-tpu.svg',('support_junctions','support_ribs','rib_width','rib_h')),('Motor protection','category-hardware.svg',('motor_tabs','motor_base_d','motor_tab_gap','motor_tab_wall','motor_tab_h','motor_tab_angle','motor_screw_protection','motor_head_d','motor_foot_wall','motor_foot_h'))],
+ 'Motors':[('Motor mounting','category-arms.svg',('motor_mount','motor_pad_shape','motor_pad_d','motor_pad_h','motor_pad_z','motor_pattern','motor_hole','motor_hole_layout','motor_rotation','motor_bore')),('Supports','category-frame.svg',('support_attachment','support_outer_height','support_outer_depth','support_pattern','support_pair_rotation','support_pair_count','support_pair_root_angle','support_pair_duct_angle','support_pair_fillet','support_count','support_layout','support_rotation','support_taper','support_width','support_tip_width','support_h','support_end_h','support_attach_z','support_sweep')),('Individual struts','category-structure.svg',()),('Reinforcement','category-tpu.svg',('support_junctions','support_ribs','rib_width','rib_h')),('Motor protection','category-hardware.svg',('motor_tabs','motor_base_d','motor_tab_gap','motor_tab_wall','motor_tab_h','motor_tab_angle','motor_screw_protection','motor_head_d','motor_foot_wall','motor_foot_h'))],
  'Structure':[('Link defaults','category-arms.svg',('bridge_width','bridge_h','bridge_attach_z','vertical_curve','junction_extra','junction_length')),('Connections','category-frame.svg',()),('Gap reinforcement','category-tpu.svg',tuple(key for k,_ in model.INFILL_FIELDS for key in (k,k+'_style'))+('fill_h','fill_cross_width','fill_cross_h','fill_z')),('Post-to-bridge ties','category-structure.svg',tuple(k for k,_,_,_ in model.BRIDGE_TIE_FIELDS)+('tie_width','tie_height','tie_flare'))],
  'Electronics':[('AIO board','category-hardware.svg',('aio_profile','aio_pitch_x','aio_pitch_y','aio_rotation','aio_x','aio_y','aio_w','aio_l','aio_h')),('Mounting','toolbar-hardware-references.png',('aio_fastening','post_d','post_h','post_hole','aio_nut_af','aio_nut_h','aio_thread_extra','post_pilot_d','post_top_depth','post_bottom_depth')+tuple(k for k,_ in model.AIO_MOUNT_FIELDS))],
  'Battery':[('Battery and fit','category-battery.svg',('battery_enabled','battery_w','battery_l','battery_h','battery_clearance','battery_y')),('Holder','category-tpu.svg',('battery_mount','battery_auto_route','battery_wall','battery_band','battery_spacing','battery_mount_width','battery_tab_h','battery_head_gap','battery_tool_d')),('Reinforcement','category-tpu.svg',('battery_side_reinforcement','battery_bottom_reinforcement','battery_side_extra','battery_bottom_extra','battery_cross_width','battery_web_extra'))],
@@ -175,16 +175,24 @@ class Preview(ZoomView):
             except (ValueError,TypeError,KeyError,OverflowError):pass
         if want('Motors'):
             try:
-                for beam,z1,z2,h2 in specs[:n]:
-                    if model.outer_support(p):
-                        sections=model.outer_support_sections(p,beam)
+                for i,(beam,z1,z2,h2) in enumerate(specs[:n]):
+                    q=model.support_context(p,i)
+                    chosen=mode=='Motors' and i==getattr(self,'strut_index',-1)
+                    sp=QtGui.QPen(QtGui.QColor('#c2761b')) if chosen else pen
+                    if chosen:sp.setWidthF(.35)
+                    sb=QtGui.QBrush(QtGui.QColor('#f6c663')) if chosen else brush
+                    if model.outer_support(q):
+                        sections=model.outer_support_sections(q,beam)
                         for first,second in zip(sections,sections[1:]):
-                            poly(model.convex_hull([q[:2] for sec in (first,second) for q in sec]),QtGui.QPen(QtCore.Qt.NoPen),brush)
-                        for arc,tail in model.outer_root_fillets(p,beam):poly(arc+tail,QtGui.QPen(QtCore.Qt.NoPen),brush)
+                            poly(model.convex_hull([pt[:2] for sec in (first,second) for pt in sec]),QtGui.QPen(QtCore.Qt.NoPen),sb)
+                        for arc,tail in model.outer_root_fillets(q,beam):poly(arc+tail,QtGui.QPen(QtCore.Qt.NoPen),sb)
                     else:
-                        poly(model.beam_polygon(*beam[:5]) if mode=='FastOverall' else model.beam_outline(p,beam,z1,z2,h2),pen,brush)
-                        if model.paired_support(p):
-                            for arc,tail in model.outer_root_fillets(p,beam):poly(arc+tail,QtGui.QPen(QtCore.Qt.NoPen),brush)
+                        poly(model.beam_polygon(*beam[:5]) if mode=='FastOverall' else model.beam_outline(q,beam,z1,z2,h2),sp,sb)
+                        if model.paired_support(q):
+                            for arc,tail in model.outer_root_fillets(q,beam):poly(arc+tail,QtGui.QPen(QtCore.Qt.NoPen),sb)
+                    if mode=='Motors':
+                        a,b=beam[:2];x=.35*a[0]+.65*b[0];y=.35*a[1]+.65*b[1]
+                        item=s.addSimpleText(str(i%model.supports_per_motor(p)+1));item.setBrush(QtGui.QBrush(QtGui.QColor('#212121')));item.setScale(.22);item.setPos(x-item.boundingRect().width()*.11,-y-item.boundingRect().height()*.11);item.setZValue(12)
             except (NameError,ValueError,TypeError,KeyError,OverflowError):pass
             for motor,(x,y) in ms.items():
                 if p.motor_screw_protection:
@@ -298,7 +306,8 @@ class SidePreview(ZoomView):
         super().resizeEvent(event)
         if not self._manual:self.reset_view()
     def draw(self,p):
-        s=self.scene_;s.clear();beam,z1,z2,h2=next(model.beam_specs(p));a,b,w1,w2,bend,h,rib=beam
+        s=self.scene_;s.clear();specs=list(model.beam_specs(p));i=min(getattr(self,'strut_index',0),len(model.MOTORS)*model.supports_per_motor(p)-1)
+        beam,z1,z2,h2=specs[i];p=model.support_context(p,i);a,b,w1,w2,bend,h,rib=beam
         distance=math.dist(a,b);colour=QtGui.QColor.fromRgbF(*doc.COLOURS.get(p.colour,doc.COLOURS['Magenta']))
         pen=QtGui.QPen(colour.darker(150) if colour.lightness()>200 else colour);pen.setWidthF(.1);brush=QtGui.QBrush(colour)
         def poly(pts,pen=pen,brush=brush):s.addPolygon(QtGui.QPolygonF([QtCore.QPointF(x,-z) for x,z in pts]),pen,brush)
@@ -403,6 +412,8 @@ class WhoopDialog(QtWidgets.QDialog):
                     combo=QtWidgets.QComboBox();combo.addItems(list(fpv.COMBINATIONS));f.addRow('Camera / AIO combination',combo);set_field_tip(f,combo,'Choose a camera and AIO combination, then load its dimensions. You can edit the loaded dimensions afterwards.')
                     b=QtWidgets.QPushButton('Load camera and AIO dimensions');b.setToolTip(ACTION_TIPS['Load camera and AIO dimensions']);b.clicked.connect(lambda _,c=combo:self.load_fpv_combination(c.currentText()));v.addWidget(b)
                     v.addWidget(_label('Dimensions remain editable. Lens/body split, side mounting axes and board component placement are estimates; measure actual hardware.'))
+                if name=='Motors' and section_name=='Individual struts':
+                    self.locations['@individual_struts']=(inner,scroll);self.make_strut_controls(v)
                 if name=='Structure' and section_name=='Connections':self.make_links(v)
                 if name=='Structure' and section_name=='Post-to-bridge ties':v.addWidget(_label('Add a single reinforcing tie from each selected AIO post to the middle of its existing duct-to-duct bridge. If multiple bridges span the same ducts, the outermost one is used. Width, height and flared junctions are adjustable; both ends follow their actual landing height.'))
                 if name=='Structure' and section_name=='Gap reinforcement':v.addWidget(_label('Select any central, inter-duct or AIO-to-duct gap and choose solid fill, crossed struts or both. Crossed strut height is measured above the fill when both are selected. Set base Z so reinforcement joins the frame. Exact CAD trims component envelopes and checks connectivity.'))
@@ -427,6 +438,7 @@ class WhoopDialog(QtWidgets.QDialog):
         self.find_control=QtWidgets.QLineEdit();self.find_control.setPlaceholderText('Find a control…');self.find_control.setToolTip('Type a control name or section and choose a result to jump to its settings.');row.addWidget(self.find_control,1)
         self.search_keys={f'{name} > {label} > {spec[1]}':spec[0] for name,_,fields in PAGES for label,_,keys in GROUPS[name] for spec in fields if spec[0] in keys}
         self.search_keys['FPV > Virtual camera view > Render camera view']='@camera_view'
+        self.search_keys['Motors > Individual struts > Per-strut overrides']='@individual_struts'
         completer=QtWidgets.QCompleter(sorted(self.search_keys),self);completer.setCaseSensitivity(QtCore.Qt.CaseInsensitive);completer.setFilterMode(QtCore.Qt.MatchContains);self.find_control.setCompleter(completer);completer.activated[str].connect(self.jump_to_control)
         self.find_control.returnPressed.connect(lambda:self.jump_to_control(self.find_control.text()))
         row.addStretch(1);b=QtWidgets.QPushButton('Cancel');b.clicked.connect(self.reject);row.addWidget(b);self.generate=QtWidgets.QPushButton('Update frame' if settings is not None else 'Create frame');self.generate.clicked.connect(self.apply);row.addWidget(self.generate)
@@ -443,6 +455,8 @@ class WhoopDialog(QtWidgets.QDialog):
             matches=[k for label,k in self.search_keys.items() if text.strip() and text.lower() in label.lower()]
             if not matches:return
             key=matches[0]
+        if key=='@individual_struts':
+            inner,page=self.locations[key];self.tabs.setCurrentWidget(inner);inner.setCurrentWidget(page);self.strut_motor.setFocus();return
         if key=='@camera_view':
             self.tabs.setCurrentWidget(self.camera_view_category);self.camera_view_category.setCurrentWidget(self.camera_view_page)
             self.camera_workspace.render_button.setFocus();return
@@ -456,6 +470,89 @@ class WhoopDialog(QtWidgets.QDialog):
         if mode!='Side':self.preview.mode=mode
         self.fit_preview()
         if not self._loading:self.refresh()
+    def make_strut_controls(self,v):
+        self._strut_overrides={};self._strut_syncing=False;self._strut_fields={}
+        v.addWidget(_label('Choose a motor and a strut. Check Override only for dimensions you want to change; unchecked dimensions follow the global Supports settings. Radial and angled-pair overrides are stored separately.'))
+        f=QtWidgets.QFormLayout();v.addLayout(f)
+        self.strut_motor=QtWidgets.QComboBox()
+        for label,key in (('Front left (FL)','FL'),('Front right (FR)','FR'),('Rear left (RL)','RL'),('Rear right (RR)','RR')):self.strut_motor.addItem(label,key)
+        self.strut_slot=QtWidgets.QComboBox();f.addRow('Motor',self.strut_motor);f.addRow('Strut',self.strut_slot)
+        self.strut_motor.currentIndexChanged.connect(self._strut_selected)
+        self.strut_slot.currentIndexChanged.connect(self._strut_selected)
+        for key,spec in model.SUPPORT_OVERRIDE_FIELDS.items():
+            row=QtWidgets.QWidget();layout=QtWidgets.QHBoxLayout(row);layout.setContentsMargins(0,0,0,0)
+            check=QtWidgets.QCheckBox('Override');check.setToolTip('Enable this setting for the selected strut only. Uncheck to inherit the current global setting.')
+            if len(spec)==1:w=QtWidgets.QCheckBox('Enabled')
+            else:
+                w=QtWidgets.QDoubleSpinBox() if key in model.SUPPORT_ANGLE_FIELDS else LengthDisplaySpinBox()
+                w.setDecimals(3);w.setRange(spec[1],spec[2]);w.setSingleStep(spec[3]);w.setSuffix('°' if key in model.SUPPORT_ANGLE_FIELDS else ' mm')
+                if isinstance(w,LengthDisplaySpinBox):w.set_inches(bool(self.units.currentIndex()))
+            layout.addWidget(check);layout.addWidget(w,1);f.addRow(spec[0],row)
+            self._strut_fields[key]=(check,w,row,f.labelForField(row))
+            check.toggled.connect(lambda _,k=key:self._strut_field_changed(k))
+            if isinstance(w,QtWidgets.QCheckBox):w.toggled.connect(lambda _,k=key:self._strut_field_changed(k))
+            else:w.valueChanged.connect(lambda _,k=key:self._strut_field_changed(k))
+        row=QtWidgets.QHBoxLayout();v.addLayout(row)
+        for label,action in (('Reset selected strut',self._reset_strut),('Reset all struts',self._reset_all_struts),('Show motor preview',self._show_strut_preview)):
+            b=QtWidgets.QPushButton(label);b.setAutoDefault(False);b.clicked.connect(action);row.addWidget(b)
+        v.addWidget(_label('Angle offsets rotate the individual landing relative to its generated position; positive angles are counter-clockwise in the top view. Angled pairs have independent pad and duct endpoints. Width/height at guard enables individual taper unless explicitly disabled. Existing material is united at structural intersections. Edited struts are trimmed flush with the full inner channel of the integrated LiPo holder; the 2D preview shows the nominal profile. Screw-on holders stay separate.'))
+
+    def _active_strut_key(self):
+        return f"{self.widgets['support_pattern'].currentText()}:{self.strut_motor.currentData()}:{self.strut_slot.currentData()}"
+
+    def _sync_strut_controls(self,p):
+        self._strut_syncing=True
+        try:
+            n=model.supports_per_motor(p);old=self.strut_slot.currentData()
+            if self.strut_slot.count()!=n or getattr(self,'_strut_pattern',None)!=p.support_pattern:
+                self.strut_slot.clear()
+                for i in range(n):
+                    label=f'{i+1} (pair {i//2+1}, {"A" if i%2==0 else "B"})' if model.paired_support(p) else str(i+1)
+                    self.strut_slot.addItem(label,i+1)
+                idx=self.strut_slot.findData(old);self.strut_slot.setCurrentIndex(max(0,idx));self._strut_pattern=p.support_pattern
+            key=self._active_strut_key();row=self._strut_overrides.get(key,{})
+            index=model.MOTORS.index(self.strut_motor.currentData())*n+self.strut_slot.currentIndex()
+            q=model.support_context(p,index)
+            for name,(check,w,container,label) in self._strut_fields.items():
+                visible=(name!='root_angle' or model.paired_support(p)) and (name!='support_pair_fillet' or model.paired_support(p))
+                if name in ('support_outer_height','support_outer_depth'):visible=model.outer_support(p)
+                if name=='support_attach_z':visible=p.structure_profile!='Flat' and not model.outer_support(p)
+                if name=='support_end_h':visible=p.structure_profile!='Flat' or model.outer_support(p)
+                container.setVisible(visible);label.setVisible(visible)
+                check.setChecked(name in row);val=row.get(name,model.support_defaults(q,name))
+                if isinstance(w,QtWidgets.QCheckBox):w.setChecked(bool(val))
+                else:w.setValue(val)
+                w.setEnabled(check.isChecked())
+            self.preview.strut_index=index
+            self.side_preview.strut_index=index
+        finally:self._strut_syncing=False
+
+    def _strut_selected(self,*_):
+        if self._loading or self._strut_syncing:return
+        if self.strut_slot.currentData() is None:return
+        self.refresh()
+
+    def _strut_field_changed(self,key):
+        if self._loading or self._strut_syncing:return
+        name=self._active_strut_key();row=dict(self._strut_overrides.get(name,{}));check,w,_,_=self._strut_fields[key]
+        if check.isChecked():row[key]=w.isChecked() if isinstance(w,QtWidgets.QCheckBox) else w.value()
+        else:row.pop(key,None)
+        if row:self._strut_overrides[name]=row
+        else:self._strut_overrides.pop(name,None)
+        w.setEnabled(check.isChecked());self.changed()
+
+    def _reset_strut(self,*_):
+        self._strut_overrides.pop(self._active_strut_key(),None);self.changed();self.refresh()
+
+    def _reset_all_struts(self,*_):
+        if QtWidgets.QMessageBox.question(self,'Reset individual struts','Remove all individual overrides for both support patterns?')!=QtWidgets.QMessageBox.Yes:return
+        self._strut_overrides={};self.changed();self.refresh()
+
+    def _show_strut_preview(self,*_):
+        idx=self.preview_mode.findData('Motors')
+        if idx>=0:self.preview_mode.setCurrentIndex(idx)
+        self.refresh()
+
     def make_links(self,v):
         v.addWidget(_label('Select attachment points from the menus, or pick them in the top view. Width and height of 0 inherit the defaults. Bend changes the curve; Rib adds reinforcement.'))
         self.links=QtWidgets.QTableWidget(0,6);self.links.setHorizontalHeaderLabels(['Start attachment','End attachment','Width','Height','Bend','Rib']);self.links.setMinimumHeight(300)
@@ -577,7 +674,7 @@ class WhoopDialog(QtWidgets.QDialog):
         for i in range(self.links.rowCount()):
             try:rows.append(self.link_row(i))
             except (ValueError,AttributeError):raise ValueError(f'Connection row {i+1}: enter valid numeric dimensions.')
-        data['links']=rows;return model.Parameters.from_dict(data)
+        data['links']=rows;data['support_overrides']=self._strut_overrides;return model.Parameters.from_dict(data)
     def set_values(self,p):
         # Never silently clamp a saved design to the controls' current ranges.
         for k,w in self.widgets.items():
@@ -595,8 +692,10 @@ class WhoopDialog(QtWidgets.QDialog):
                 else:w.setValue(val)
             self._pick=None
             if hasattr(self,'preview'):self.preview.pick_callback=None;self.preview.setCursor(QtCore.Qt.ArrowCursor)
+            self._strut_overrides=model.clean_support_overrides(p.support_overrides)
             self.links.setRowCount(0)
             for row in p.links:self.append_link(row)
+            self._sync_strut_controls(p)
         finally:self._loading=old
         # Keep the last exact build until another succeeds; signature checks
         # prevent use of stale shapes and allow undoing a parameter edit cheaply.
@@ -604,6 +703,8 @@ class WhoopDialog(QtWidgets.QDialog):
     def change_units(self,index):
         save_preference(bool(index))
         for w in self.widgets.values():
+            if isinstance(w,LengthDisplaySpinBox):w.set_inches(bool(index))
+        for _,w,_,_ in getattr(self,"_strut_fields",{}).values():
             if isinstance(w,LengthDisplaySpinBox):w.set_inches(bool(index))
         if not self._loading:
             self.timer.stop();self.refresh()
@@ -677,8 +778,9 @@ class WhoopDialog(QtWidgets.QDialog):
     def _preview_key(self,p):
         # Appearance changes affect the preview; mass/target/density do not.
         return (model.geometry_signature(p),p.references,tuple(getattr(p,k) for k in sorted(model.APPEARANCE_FIELDS)),
-                self.preview_mode.currentData())
+                self.preview_mode.currentData(),getattr(self.preview,"strut_index",0) if self.preview_mode.currentData() in ("Motors","Side") else None)
     def _refresh_snapshot(self,p):
+        self._sync_strut_controls(p)
         errors,warnings=self._validation(p)
         self.camera_workspace.sync_parameters(p)
         key=self._preview_key(p)

@@ -52,6 +52,28 @@ MAX_REINFORCEMENT_HEIGHT = 45.0
 PROFILES = ('Flat', 'Print-optimized ramp', 'Curved')
 SUPPORT_PATTERNS = ('Radial', 'Angled pairs')
 SUPPORT_ATTACHMENTS = ('Lower rim (automatic)', 'Outer duct wall')
+# Individual fields are sparse: an omitted field inherits the current global value.
+# Offsets are signed world-plan angles relative to the generated nominal spoke.
+SUPPORT_OVERRIDE_FIELDS = {
+    'root_angle': ('Pad-end angle offset (°)', -180., 180., 1.),
+    'duct_angle': ('Duct-end angle offset (°)', -180., 180., 1.),
+    'support_width': ('Support width', .3, 10., .1),
+    'support_tip_width': ('Width at guard', .3, 10., .1),
+    'support_h': ('Support thickness', .3, 45., .1),
+    'support_end_h': ('Height at guard', .3, 45., .1),
+    'support_sweep': ('Sweep / curvature', -30., 30., .5),
+    'support_attach_z': ('Joint Z / underside overlap', 0., 30., .1),
+    'support_outer_height': ('Outer reinforcement height (0 = full duct)', 0., 45., .1),
+    'support_outer_depth': ('Outer reinforcement depth', .3, 5., .1),
+    'support_pair_fillet': ('Pair root fillet radius', 0., 3., .1),
+    'support_taper': ('Taper this strut',),
+    'support_junctions': ('Widen junctions',),
+    'support_ribs': ('Add reinforcement rib',),
+    'rib_width': ('Rib width', 0., 6., .1),
+    'rib_h': ('Rib height', 0., 45., .1),
+}
+SUPPORT_ANGLE_FIELDS = ('root_angle','duct_angle')
+
 AIO_FASTENING = ('Through screws and nuts', 'Top screws into plastic')
 # Stable serialized values; display wording is independent of existing projects.
 AIO_FASTENING_LABELS = dict(zip(AIO_FASTENING, ('Bottom-up screws + top nuts', 'Top-down screws into plastic')))
@@ -179,6 +201,7 @@ class Parameters:
     support_pair_root_angle: float=32.0  # half-angle from the bolt lobe
     support_pair_duct_angle: float=30.0  # half-angle at duct
     support_pair_fillet: float=0.5  # 0 disables root fillets
+    support_overrides: dict=field(default_factory=dict)  # pattern:motor:slot -> sparse settings
     support_count: int=3
     support_layout: str='Mirrored inward'
     support_rotation: float=0
@@ -385,6 +408,8 @@ class Parameters:
                     if int(v)!=v: raise ValueError(f'{k} must be an integer')
                     data[k]=int(v)
             elif isinstance(d,str) and not isinstance(v,str): raise ValueError(f'{k}: expected text')
+            elif k=='support_overrides':
+                data[k]=clean_support_overrides(v)
             elif k=='links':
                 if not isinstance(v,list) or len(v)>64: raise ValueError('Expected at most 64 structural links')
                 clean=[]
@@ -531,6 +556,55 @@ def top_fastener_posts(p):
 def paired_support(p): return p.support_pattern==SUPPORT_PATTERNS[1]
 
 def supports_per_motor(p): return 2*p.support_pair_count if paired_support(p) else p.support_count
+
+def support_key(p,index):
+    n=supports_per_motor(p)
+    return f'{p.support_pattern}:{MOTORS[index//n]}:{index%n+1}'
+
+
+def clean_support_overrides(value):
+    if not isinstance(value,dict) or len(value)>64:raise ValueError('Expected at most 64 individual motor strut settings.')
+    out={}
+    for key,row in value.items():
+        parts=key.split(':') if isinstance(key,str) else []
+        if len(parts)!=3 or parts[0] not in SUPPORT_PATTERNS or parts[1] not in MOTORS or parts[2] not in tuple(str(i) for i in range(1,9)) or not isinstance(row,dict):
+            raise ValueError('Invalid individual motor strut identifier.')
+        clean={}
+        for name,v in row.items():
+            if name not in SUPPORT_OVERRIDE_FIELDS:raise ValueError(f'Unknown individual strut setting: {name}')
+            spec=SUPPORT_OVERRIDE_FIELDS[name]
+            if len(spec)==1:
+                if not isinstance(v,bool):raise ValueError(f'{key}: {name} must be a boolean.')
+            elif isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or not spec[1]<=v<=spec[2]:
+                raise ValueError(f'{key}: {name} is outside the permitted range.')
+            clean[name]=v
+        if clean:out[key]=clean
+    return out
+
+
+def support_defaults(p,key):
+    return 0. if key in SUPPORT_ANGLE_FIELDS else getattr(p,key)
+
+
+def support_context(p,index):
+    """Effective settings for a single strut. Preserve membership of the
+    original beam list for the shared profile and CAD routines."""
+    if index>=len(MOTORS)*supports_per_motor(p) or not p.support_overrides:return p
+    row=p.support_overrides.get(support_key(p,index),{})
+    if not row:return p
+    q=copy(p)
+    for name,val in row.items():
+        if name not in SUPPORT_ANGLE_FIELDS:setattr(q,name,val)
+    q._support_parent=p
+    # An individually edited spoke keeps its requested profile. The exact
+    # solid builder subtracts the LiPo holder cavity instead of raising this
+    # spoke. Detachable holders retain their independent routing behaviour.
+    if p.battery_enabled and p.battery_mount=='Integrated':
+        q.battery_auto_route=False
+    # An explicit end dimension is useful even if the global taper is off.
+    if 'support_taper' not in row and any(k in row for k in ('support_tip_width','support_end_h')):q.support_taper=True
+    return q
+
 
 def support_motor_center(p,beam):
     return min(motors(p).values(),key=lambda pt:math.dist(pt,beam[0]))
@@ -1023,51 +1097,52 @@ def beam_polygon(a,b,w1,w2,bend=0):
 
 @_memo_profile
 def support_beams(p):
+    parent=getattr(p,'_support_parent',None)
+    if parent is not None:return support_beams(parent)
     result=[]
     for m,(x,y) in motors(p).items():
         if paired_support(p):
             if p.motor_mount!='3-hole':raise ValueError('Angled pairs require a three-hole motor mounting pattern.')
-            r=motor_support_radius(p)
             if not isinstance(p.support_pair_count,int) or not 1<=p.support_pair_count<=4:
                 raise ValueError('Use 1–4 angled support pairs per motor.')
             if max(p.support_pair_root_angle,p.support_pair_duct_angle)>=180/p.support_pair_count:
                 raise ValueError('Pair half-angles must be smaller than half the spacing between pairs.')
-            # Keep the original three lobe-aligned pairs exactly. Other counts
-            # use evenly spaced axes in the same local motor orientation.
             if p.support_pair_count==3:
                 axes=holes(p,m)
             else:
                 phase=60 if p.motor_hole_layout=='Mirrored' else 0
                 axes=[motor_local_point(p,m,*rotated(1.,0.,phase+i*360/p.support_pair_count))
                       for i in range(p.support_pair_count)]
-            # Apply the trim in the same mirrored local coordinates as the motor
-            # mounting pattern. Zero retains the original support paths exactly.
             sign=((1 if m.endswith('R') else -1)*(1 if m.startswith('F') else -1)
                   if p.motor_hole_layout=='Mirrored' else 1)
             trim=math.radians(sign*p.support_pair_rotation)
             for hx,hy in axes:
                 phase=math.atan2(hy,hx)+trim
                 for side in (-1,1):
-                    root_angle=phase+math.radians(side*p.support_pair_root_angle)
-                    tip_angle=phase+math.radians(side*p.support_pair_duct_angle)
+                    idx=len(result);q=support_context(p,idx);row=p.support_overrides.get(support_key(p,idx),{})
+                    r=motor_support_radius(q)
+                    root_angle=phase+math.radians(side*p.support_pair_root_angle+row.get('root_angle',0.))
+                    tip_angle=phase+math.radians(side*p.support_pair_duct_angle+row.get('duct_angle',0.))
                     edge=pad_ray_radius(p,m,root_angle)
-                    root=max(edge*.35,edge-min(edge*.48,max(.45,p.support_width*.65)))
+                    root=max(edge*.35,edge-min(edge*.48,max(.45,q.support_width*.65)))
                     start=(x+root*math.cos(root_angle),y+root*math.sin(root_angle))
                     end=(x+r*math.cos(tip_angle),y+r*math.sin(tip_angle))
-                    result.append((start,end,p.support_width,p.support_tip_width if p.support_taper else p.support_width,side*p.support_sweep,p.support_h,p.support_ribs))
+                    result.append((start,end,q.support_width,q.support_tip_width if q.support_taper else q.support_width,side*q.support_sweep,q.support_h,q.support_ribs))
             continue
         for i in range(int(p.support_count)):
+            idx=len(result);q=support_context(p,idx);row=p.support_overrides.get(support_key(p,idx),{})
             if p.support_layout=='Mirrored inward':
                 sx=1 if m.endswith('R') else -1;sy=1 if m.startswith('F') else -1
                 a0=math.atan2(-p.length/2,-abs((p.front_spacing if sy>0 else p.rear_spacing)/2))
                 a=a0+math.radians(p.support_rotation+i*360/p.support_count)
-                ux,uy=sx*math.cos(a),sy*math.sin(a);bend=p.support_sweep*sx*sy
+                ux,uy=sx*math.cos(a),sy*math.sin(a);bend=q.support_sweep*sx*sy
             else:
-                a=math.radians(p.support_rotation+i*360/p.support_count);ux,uy=math.cos(a),math.sin(a);bend=p.support_sweep
-            r=motor_support_radius(p)
-            # start near centre, terminate within the lower rim when recessed
+                a=math.radians(p.support_rotation+i*360/p.support_count);ux,uy=math.cos(a),math.sin(a);bend=q.support_sweep
+            offset=row.get('duct_angle',0.)
+            if offset:ux,uy=rotated(ux,uy,offset)
+            r=motor_support_radius(q)
             start=(x,y);end=(x+r*ux,y+r*uy)
-            result.append((start,end,p.support_width,p.support_tip_width if p.support_taper else p.support_width,bend,p.support_h,p.support_ribs))
+            result.append((start,end,q.support_width,q.support_tip_width if q.support_taper else q.support_width,bend,q.support_h,q.support_ribs))
     return result
 
 def exterior_duct_link(row):
@@ -1165,8 +1240,9 @@ def _iter_beam_specs(p):
     for i,beam in enumerate(beams(p)):
         a,b,w1,w2,bend,h,rib=beam
         n=len(MOTORS)*supports_per_motor(p)
+        q=support_context(p,i) if i<n else p
         if outer_support(p) and i<n:
-            h2=p.support_end_h if p.support_taper and p.structure_profile!='Flat' else h
+            h2=q.support_end_h if q.support_taper and p.structure_profile!='Flat' else h
             yield beam,pad_bottom(p),guard_bottom(p)-h2-.05,h2
             continue
         if i>=n and exterior_duct_link(p.links[i-n]):
@@ -1179,9 +1255,9 @@ def _iter_beam_specs(p):
             continue
         if p.structure_profile=='Flat':yield beam,0.,0.,h;continue
         if i<n:
-            z1,z2=pad_bottom(p),guard_bottom(p)+p.support_attach_z
-            h2=p.support_end_h if p.support_taper else h
-            if underside_joint(p):z2=guard_bottom(p)-h2+underside_overlap(p,p.support_attach_z,h2)
+            z1,z2=pad_bottom(p),guard_bottom(p)+q.support_attach_z
+            h2=q.support_end_h if q.support_taper else h
+            if underside_joint(p):z2=guard_bottom(p)-h2+underside_overlap(p,q.support_attach_z,h2)
         else:
             row=p.links[i-n]
             z1=endpoint_z(p,row['start'],p.bridge_attach_z)
@@ -1919,6 +1995,16 @@ def _validation_result(p):
         if not -180<=p.support_pair_rotation<=180:errors.append('Pair arrangement rotation must be between -180 and 180 degrees.')
         if not 0<=p.support_pair_fillet<=3:errors.append('Paired support fillet radius must be 0–3 mm.')
     if p.support_attachment not in SUPPORT_ATTACHMENTS:errors.append('Unknown motor support attachment.')
+    try:clean_support_overrides(p.support_overrides)
+    except ValueError as exc:errors.append(str(exc))
+    if not errors and p.support_overrides and p.support_count>0:
+        for i in range(len(MOTORS)*supports_per_motor(p)):
+            q=support_context(p,i)
+            if q is p:continue
+            label=support_key(p,i)
+            if outer_support(q) and q.support_outer_height!=0 and not .3<=q.support_outer_height<=q.guard_height:errors.append(label+': outer reinforcement height must fit the duct.')
+            if q.structure_profile=='Flat' and not outer_support(q) and guard_bottom(q)+q.guard_height<q.support_h+.05:errors.append(label+': support thickness exceeds guard height.')
+            if q.structure_profile!='Flat' and not outer_support(q) and not underside_joint(q) and q.support_attach_z+(q.support_end_h if q.support_taper else q.support_h)>q.guard_height:errors.append(label+': support end extends above guard.')
     if p.aio_fastening not in AIO_FASTENING:errors.append('Unknown AIO fastening method.')
     if outer_support(p):
         if p.support_outer_height!=0 and not .3<=p.support_outer_height<=p.guard_height:errors.append('Outer support height must be zero (automatic) or between 0.3 mm and the guard height.')
@@ -2085,28 +2171,33 @@ def _validation_result(p):
             if not exterior_duct_link(row) and ':ring:' in (row['start']+row['end']) and p.structure_profile!='Flat' and not underside_joint(p) and p.bridge_attach_z+h>p.guard_height:
                 raise ValueError('Motor link end extends above the guard.')
         if p.structure_profile=='Flat' and not outer_support(p):
-            tops=[p.motor_pad_h]+[h+(p.rib_h if rib and p.rib_width>0 else 0) for i,(a,b,w1,w2,bend,h,rib) in enumerate(bs) if i<n or any(k in MOTORS for k in (p.links[i-n]['start'],p.links[i-n]['end']))]
+            tops=[p.motor_pad_h]
+            for i,(a,b,w1,w2,bend,h,rib) in enumerate(bs):
+                if i>=n and not any(k in MOTORS for k in (p.links[i-n]['start'],p.links[i-n]['end'])):continue
+                q=support_context(p,i) if i<n else p
+                tops.append(h+(q.rib_h if rib and q.rib_width>0 else 0))
         else:
             tops=[pad_bottom(p)+p.motor_pad_h]
             for i,(beam,z1,z2,h2) in enumerate(beam_specs(p)):
                 # Exterior/central links are checked against the real swept
                 # volumes in CAD; their height alone cannot imply a clash.
                 if i>=n and not any(k in MOTORS for k in (p.links[i-n]['start'],p.links[i-n]['end'])):continue
-                if outer_support(p) and i<len(MOTORS)*supports_per_motor(p):
-                    profiles=outer_support_sections(p,beam)
-                    if beam[-1] and p.rib_width>0 and p.rib_h>0:profiles+=outer_support_sections(p,beam,True)
-                    centre=support_motor_center(p,beam)
+                q=support_context(p,i) if i<n else p
+                if outer_support(q) and i<len(MOTORS)*supports_per_motor(p):
+                    profiles=outer_support_sections(q,beam)
+                    if beam[-1] and q.rib_width>0 and q.rib_h>0:profiles+=outer_support_sections(q,beam,True)
+                    centre=support_motor_center(q,beam)
                     for face in profiles:
                         tops.extend(q[2] for q in face if math.dist(q[:2],centre)<p.prop/2+.1)
                     continue
-                profiles=underside_profiles(p,beam,z1,z2,h2)
+                profiles=underside_profiles(q,beam,z1,z2,h2)
                 if profiles:
                     tops.extend(pt[2] for face in profiles for pt in face)
-                    if beam[-1] and p.rib_width>0 and p.rib_h>0:
-                        tops.extend(pt[2] for face in underside_profiles(p,beam,z1,z2,h2,True) for pt in face)
+                    if beam[-1] and q.rib_width>0 and q.rib_h>0:
+                        tops.extend(pt[2] for face in underside_profiles(q,beam,z1,z2,h2,True) for pt in face)
                 else:
-                    for st in beam_sections(p,beam,z1,z2,h2):
-                        tops.append(st[4]+st[5]+(rib_extra_height(p,beam,z1,z2,h2,st) if beam[-1] and p.rib_width>0 else 0))
+                    for st in beam_sections(q,beam,z1,z2,h2):
+                        tops.append(st[4]+st[5]+(rib_extra_height(q,beam,z1,z2,h2,st) if beam[-1] and q.rib_width>0 else 0))
         if max(tops)>=p.prop_z-.15:errors.append('Motor pad / structural supports reach propeller plane.')
     except (ValueError,KeyError,TypeError,OverflowError) as e: errors.append('Structural connection: '+str(e))
     for x,y in posts(p).values():
@@ -2147,6 +2238,8 @@ def _validation_result(p):
     if min(p.wall,p.support_width,p.support_tip_width if p.support_taper else p.support_width,p.bridge_width,p.rib_width if p.rib_h and (p.support_ribs or any(row["rib"] for row in p.links)) and p.rib_width>0 else p.wall)<p.extrusion: warnings.append('One or more features are thinner than a single extrusion path.')
     if p.prop>51: warnings.append('Larger fully printed frames need independent rigidity, vibration and impact testing; this is not structural certification.')
     if p.clearance<.8: warnings.append('Small propeller clearance: allow for guard flex and manufacturing tolerances.')
+    if any(support_context(p,i).support_width<p.extrusion or (support_context(p,i).support_taper and support_context(p,i).support_tip_width<p.extrusion) for i in range(len(MOTORS)*supports_per_motor(p))) and p.support_overrides:
+        warnings.append('An individual motor strut is thinner than a single extrusion path.')
     return tuple(errors),tuple(warnings)
 
 def frame_signature(p):

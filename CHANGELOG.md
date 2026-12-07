@@ -1,3 +1,16 @@
+## v1.2.5 — Individual motor struts and AIO mounting
+
+### Individual motor struts
+- Add independent overrides for each motor and strut in radial and angled-pair support patterns, while retaining the global Supports settings. Allow individual pad-end angle (angled pairs), duct-end angle, width, thickness, guard-end dimensions, sweep, taper, junction widening, root fillet, outer duct reinforcement and rib settings. Include numbered motor-preview selection, selected-strut and all-strut resets, and saved-project support.
+- Preserve the selected strut profiles at intersections with structural links and integrated battery holders by joining overlapping material into the frame. Retain the separate construction of detachable battery holders and protect motor seating surfaces, fastener holes and duct clearance.
+- Trim edited struts and their reinforcement ribs against the integrated LiPo holder's inner channel rather than the battery envelope. Extend the inner-wall trim through the crossing strut profile and retain motor-root-connected material, removing unnecessary distal remnants while preserving the holder and exterior support profiles.
+- Improve integrated battery holder Boolean unions with a bounded CAD tolerance retry for coincident faces.
+
+### AIO, canopy and battery holder mounting
+- Provide explicit top-down screws into printed mounting posts and bottom-up through-screws with nuts above the AIO or canopy. Retain compatibility with existing saved mounting settings.
+- Add adjustable nut width across flats, nut height and thread protrusion, with nominal screw-length readouts and corresponding hardware references, AUW quantities and canopy fastener clearance checks.
+- Restrict battery holder fastener holes to the mounting tabs and collars. Preserve the retaining bands, floor and reinforcement; warn about obstructed underside tool access rather than drilling additional holes through the cradle.
+
 ## v1.2.3 — Whoop structural reinforcement, camera mounting and performance
 
 ### Whoop structure and motor supports
@@ -9,8 +22,6 @@
 - Add optional post-to-bridge ties for each of the four inter-duct gaps, with adjustable width, height and blended junctions. Follow the actual bridge midpoint and elevation and verify overlap at both attachment points.
 
 ### Battery holder and hardware references
-- Limit AIO fastener clearance holes to the battery holder mounting tabs and collars, preserving the retaining bands, floor and reinforcement. Report obstructed underside tool access without drilling through the battery cradle.
-- Clarify the AIO / canopy screw direction selector with explicit top-down plastic screws and bottom-up through-screws with top nuts. Preserve existing project values; show nominal shaft lengths, adjustable top nut dimensions and protrusion, and consistent canopy fastener access.
 - Add independently selectable side and bottom battery holder reinforcement using solid fill, crossed struts or both, with adjustable flush infill thickness, strut width and optional wider AIO mounting webs. Keep reinforcement within the original retaining-band wall and floor envelope, preserving battery clearance and mounting axes.
 - Improve detailed LiPo references with rounded wrapped cells, foil ends, contrasting label panels and a generic flush contact termination within the original battery envelope.
 
