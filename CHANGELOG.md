@@ -1,3 +1,54 @@
+## v1.2.17 — Flush Frame ladder attachment roots
+
+- Trim only the excess portion of the four diagonal Frame ladder connections on the inboard side of the cage, using its actual rail and upright geometry as the boundary. Preserve the embedded overlap, exterior transition width, conformal duct landings and all other holder styles.
+
+## v1.2.16 — AIO clearance and ladder attachment width
+
+- Separate local AIO guard relief into horizontal and vertical clearance controls (defaults 0.2 mm and 0.0 mm). Keep nominal collision checks and minimum remaining duct-wall protection. Existing designs without explicit margins use the new defaults.
+- Build the four Frame ladder transitions with equal-width transverse root and duct-end sections, independent of the battery wall thickness. Keep the root outside the battery fit envelope, retain full-height connections and wider conformal duct landing pads, and preserve the original duct attachment positions and other holder styles.
+
+## v1.2.15 — Exterior motor strut termination
+
+- Replace the station-based exterior motor brace tip trim with a single revolved taper ending inside the duct wall, reducing near-tangent intersections and microscopic triangular faces on flared ducts. Preserve the analytic duct and all battery holder designs, dimensions and attachment settings.
+
+## v1.2.14 — Whoop duct display precision
+
+- Increase display tessellation precision for the printed whoop frame across all structure profiles to reduce misleading edge and surface discrepancies at small duct junctions. Exact CAD geometry and holder settings are unchanged.
+
+## v1.2.13 — Motor strut and duct junctions
+
+- Replace the abrupt lower-rim motor-support trim with a short tapered lead-in below the duct, avoiding thin exposed shelves at the attachment. Retain the analytic duct profile and check positive-volume overlap with the actual guard.
+- Embed the first outer-wall motor-support landing into the duct instead of starting tangentially. Account for the rectangular landing width and actual wall thickness to reduce triangular junction faces. Preserve the existing battery holder geometry, dimensions and attachment positions.
+
+## v1.2.11 — Frame ladder junction clearance
+
+- Isolate the inclined ladder transitions from the original duct outer wall, using the curved saddles as the sole embedded ladder-to-duct landings. Preserve the motor supports, holder configuration and original duct geometry. Avoid redundant holder clearance cuts where the frame ladder is already clear.
+- Inset the concealed ends of uniform recessed motor struts from the inner and outer duct surfaces before fusion, avoiding coincident trim faces at shared strut/ladder joints without reducing the exposed strut or nominal duct wall.
+
+## v1.2.10 — Frame ladder duct attachments
+
+- Replace narrow ladder ends with broader conformal duct saddles and full-height transitions into the outer upper-bar uprights when present. Add adjustable duct anchor height. Keep duct inner surfaces clear by trimming only the new transition with a recessed allowance, not the guard itself. Retain all holder styles and optional AIO connections.
+
+## v1.2.9 — Revised frame ladder
+
+- Add independent upper crossbars with integrated side uprights and adjustable count and width. Default to two upper bars and two lower end bars, with optional additional lower rungs. Retain all other holder styles and individually optional AIO connections.
+- Rebuild the four duct-anchor roots as full-width embedded ruled transitions to avoid diagonal clearance-cut wedges at the lower rail joints. Preserve the battery fit envelope and duct bore clearance.
+
+## v1.2.8 — Frame-integrated battery ladder
+
+- Add an independent Frame ladder with longitudinal lower rails, adjustable flat rungs and side lips, and sloped rail-end landings directly on the duct walls. The four AIO-post connections are individually optional and disabled by default. Existing three holder styles and their settings remain available.
+- Integrate the new style with battery clearance, fastener references, top-view profiles and printed mass calculations.
+
+## v1.2.7 — Open rung battery cradle
+
+- Add an independent Open rung cradle with 2–5 full-height U-shaped retaining straps, adjustable outer strap spacing and strap width, chamfered underside corners and open gaps without lower longitudinal rails. Retain the Twin bands and Compact ladder styles and their settings.
+- Support integrated and screw-on construction, shared AIO mounting, individual bay reinforcement, top-view profiles and holder clearance checks.
+
+## v1.2.6 — Compact ladder battery holder
+
+- Add an independent Compact ladder holder style to the Whoop Editor, retaining the original Twin bands style and both integrated and screw-on constructions. Use chamfered end bands, lower longitudinal rails and an optional central floor rung, with independent end-band spacing, band width and rung width.
+- Include the new geometry in the top-view preview, saved parameters, battery cavity, underside clearance and tool-access checks, and existing side and bottom reinforcement options. Preserve existing battery holder settings in older designs.
+
 ## v1.2.5 — Individual motor struts and AIO mounting
 
 ### Individual motor struts

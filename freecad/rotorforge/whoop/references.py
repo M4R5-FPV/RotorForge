@@ -446,7 +446,7 @@ def build(p,drop=0,*,by_component=False,canopy_shape=None):
                 cyl('WhoopFasteners',xx,yy,z,p.motor_hole*.44,p.motor_pad_h+engagement)
         select('WhoopAIOFasteners','WhoopFasteners')
         for key,(x,y) in (m.top_fastener_posts(p) if m.top_fastening(p) else m.shared_fastener_posts(p)).items():
-            z=-p.battery_tab_h-drop if p.battery_enabled else 0
+            z=m.battery_fastener_bottom(p,key,drop)
             end=p.post_h+p.aio_h if key in m.aio_posts(p) else p.post_h
             if p.canopy_style!='None':
                 from . import canopy as c

@@ -167,8 +167,14 @@ def _set_shape(settings,group,existing,role,shape,p,display=None,reset_visibilit
         if display is not None:
             from ..appearance import set_face_colours
             set_face_colours(v,display.colours,transparency)
-        if printable(role) and p.structure_profile=='Curved' and p.smooth_struts:
-            # Tessellation quality for actual continuous curved CAD faces.
+        if role=='WhoopBody':
+            # Use a finer display mesh for the entire curved duct, even on
+            # flat structures. A coarse face mesh and separately drawn BRep
+            # edges can otherwise appear to intersect at a narrow landing.
+            # This changes the view only, not the printable BRep or exports.
+            if hasattr(v,'Deviation'):v.Deviation=0.02
+            if hasattr(v,'AngularDeflection'):v.AngularDeflection=3.0
+        elif printable(role) and p.structure_profile=='Curved' and p.smooth_struts:
             if hasattr(v,'Deviation'):v.Deviation=0.1
             if hasattr(v,'AngularDeflection'):v.AngularDeflection=10.0
         if visible is not None:v.Visibility=visible
@@ -284,7 +290,7 @@ def update_print_metadata(settings,p):
     existing=components(settings)
     roles={'WhoopBody'}
     if p.canopy_style!='None':roles.add('WhoopCanopy')
-    if p.battery_enabled and p.battery_mount!='Integrated':roles.add('WhoopBatteryHolder')
+    if p.battery_enabled and not model.integrated_battery_holder(p):roles.add('WhoopBatteryHolder')
     parts={role:obj for role,obj in existing.items() if printable(role)}
     if set(parts)!=roles:return False
     if any(obj.Shape.isNull() or not obj.Shape.isValid() or len(obj.Shape.Solids)!=1 for obj in parts.values()):return False

@@ -78,6 +78,7 @@ AIO_FASTENING = ('Through screws and nuts', 'Top screws into plastic')
 # Stable serialized values; display wording is independent of existing projects.
 AIO_FASTENING_LABELS = dict(zip(AIO_FASTENING, ('Bottom-up screws + top nuts', 'Top-down screws into plastic')))
 BATTERY_MOUNTS = ('Screw-on (shared AIO holes)', 'Integrated')
+BATTERY_HOLDER_STYLES = ('Twin bands', 'Compact ladder', 'Open rung cradle', 'Frame ladder')
 BATTERY_REINFORCEMENT_STYLES = ('None',) + INFILL_STYLES
 SCULPTED_CANOPY='Sculpted canopy'
 FLEX_CANOPY=SCULPTED_CANOPY  # legacy internal aliases
@@ -229,6 +230,8 @@ class Parameters:
     aio_mount_rear: bool=True
     aio_mount_left: bool=True
     aio_guard_relief: bool=False  # opt-in external clearance, never cut the throat
+    aio_guard_clearance_xy: float=0.2
+    aio_guard_clearance_z: float=0.0
     post_d: float=3.6
     post_h: float=3
     post_hole: float=1.8
@@ -275,6 +278,26 @@ class Parameters:
     battery_enabled: bool=True
     battery_auto_route: bool=True  # locally raise low braces around the battery/holder
     battery_mount: str=BATTERY_MOUNTS[0]
+    battery_holder_style: str=BATTERY_HOLDER_STYLES[0]
+    battery_ladder_spacing: float=18.0
+    battery_ladder_band: float=2.4
+    battery_ladder_rung: float=2.0
+    battery_ladder_middle: bool=True
+    battery_open_spacing: float=18.0
+    battery_open_width: float=1.8
+    battery_open_count: int=3
+    battery_frame_spacing: float=18.0
+    battery_frame_rung: float=1.6
+    battery_frame_count: int=2
+    battery_frame_top_count: int=2
+    battery_frame_top_width: float=1.6
+    battery_frame_lip: float=1.5
+    battery_frame_anchor_width: float=2.6
+    battery_frame_anchor_height: float=2.4
+    battery_frame_aio_left: bool=False
+    battery_frame_aio_front: bool=False
+    battery_frame_aio_right: bool=False
+    battery_frame_aio_rear: bool=False
     battery_w: float=12
     battery_l: float=60
     battery_h: float=6
@@ -397,6 +420,10 @@ class Parameters:
             for field_name in ('extra','height'):
                 old='rim_'+field_name
                 if old in raw:raw.setdefault(edge+'_'+old,raw[old])
+        # Upgrade the original default three-rung floor to the lighter two-end layout.
+        # Explicit non-default counts and projects already using the new controls survive.
+        if raw.get('battery_holder_style')=='Frame ladder' and 'battery_frame_top_count' not in raw and raw.get('battery_frame_count')==3:
+            raw['battery_frame_count']=2
         base=cls(); data={k:v for k,v in raw.items() if k in base.__dataclass_fields__}
         for k,v in data.items():
             d=getattr(base,k)
@@ -404,7 +431,7 @@ class Parameters:
                 if not isinstance(v,bool): raise ValueError(f'{k}: expected boolean')
             elif isinstance(d,(float,int)):
                 if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v): raise ValueError(f'{k}: expected finite number')
-                if k in ('support_count','support_pair_count','prop_blades','battery_cells'):
+                if k in ('support_count','support_pair_count','prop_blades','battery_cells','battery_open_count','battery_frame_count','battery_frame_top_count'):
                     if int(v)!=v: raise ValueError(f'{k} must be an integer')
                     data[k]=int(v)
             elif isinstance(d,str) and not isinstance(v,str): raise ValueError(f'{k}: expected text')
@@ -499,7 +526,7 @@ def unused_aio_posts(p):
 
 def shared_fastener_posts(p):
     # The absent board corner still secures an installed canopy or screw-on holder.
-    if p.canopy_style!='None' or (p.battery_enabled and p.battery_mount==BATTERY_MOUNTS[0]):
+    if p.canopy_style!='None' or (p.battery_enabled and not integrated_battery_holder(p)):
         return posts(p)
     return aio_posts(p)
 
@@ -538,9 +565,10 @@ def aio_fastener_spans(p,drop=0.):
     """Nominal shaft lengths under the head, by axis (excluding head)."""
     top=top_fastening(p)
     axes=top_fastener_posts(p) if top else shared_fastener_posts(p)
-    lower=-p.battery_tab_h-drop if p.battery_enabled else 0.
+    lower=0.
     result={}
     for key in axes:
+        lower=battery_fastener_bottom(p,key,drop)
         land=p.post_h+(p.aio_h if key in aio_posts(p) else 0.)
         if p.canopy_style!='None':land=p.post_h+p.aio_h+p.canopy_gap+p.canopy_tab_h
         result[key]=(land-(p.post_h-p.post_top_depth) if top else land-lower+aio_nut_height(p)+p.aio_thread_extra)
@@ -548,7 +576,7 @@ def aio_fastener_spans(p,drop=0.):
 
 
 def separate_holder_screws(p):
-    return top_fastening(p) and p.battery_enabled and p.battery_mount==BATTERY_MOUNTS[0]
+    return top_fastening(p) and p.battery_enabled and not integrated_battery_holder(p)
 
 def top_fastener_posts(p):
     return posts(p) if p.canopy_style!='None' else aio_posts(p)
@@ -599,7 +627,7 @@ def support_context(p,index):
     # An individually edited spoke keeps its requested profile. The exact
     # solid builder subtracts the LiPo holder cavity instead of raising this
     # spoke. Detachable holders retain their independent routing behaviour.
-    if p.battery_enabled and p.battery_mount=='Integrated':
+    if p.battery_enabled and integrated_battery_holder(p):
         q.battery_auto_route=False
     # An explicit end dimension is useful even if the global taper is off.
     if 'support_taper' not in row and any(k in row for k in ('support_tip_width','support_end_h')):q.support_taper=True
@@ -738,8 +766,16 @@ def outer_support_sections(p,beam,rib=False):
     for z in sorted(set(round(z,9) for z in stations)):
         ri,ro=guard_radii_at(p,z);dz=max(0.,z-lo)
         blend=min(1.,dz/max(ramp,1e-8))
+        # Do not begin the wall landing at a tangent. At a rectangular
+        # landing the corners are further out than the centre, so a
+        # zero-penetration first station leaves a triangular gap before
+        # the stem enters the wall. Embed the first section by an amount
+        # bounded by the local wall; retain the exterior shoulder.
         penetration=min(.22,(ro-ri)*.45)
-        inside=along(ro-penetration0*(1-blend)-penetration*blend)
+        half=width(1.)/2
+        sagitta=ro-math.sqrt(max(0.,ro*ro-half*half))
+        entry=min((ro-ri)*.45,max(penetration0,min(.12,(ro-ri)*.25)+sagitta))
+        inside=along(ro-entry*(1-blend)-max(entry,penetration)*blend)
         t=ease((z-join)/max(.001,blend_end-join))
         outer_wall=along(ro)
         outside=(1.-t)*r_out+t*along(ro+depth)
@@ -1370,10 +1406,10 @@ def battery_route_regions(p):
     if not p.battery_enabled or not p.battery_auto_route:return []
     a=p.battery_w/2+p.battery_clearance
     regions=[('rect',(0.,p.battery_y,a,p.battery_l/2),battery_top(p)+p.battery_clearance+.15)]
-    if p.battery_mount!='Integrated':
-        for cy in battery_stations(p):
+    if not integrated_battery_holder(p):
+        for cy,b in battery_retaining_bands(p):
             for side in (-1,1):
-                regions.append(('rect',(side*(a+p.battery_wall/2),cy,p.battery_wall/2,p.battery_band/2),0.))
+                regions.append(('rect',(side*(a+p.battery_wall/2),cy,p.battery_wall/2,b/2),0.))
         for aa,bb,width in battery_web(p):
             regions.append(('line',(aa,bb,width/2),0.))
         for x,y in battery_mounts(p).values():
@@ -1729,15 +1765,148 @@ def beam_outline(p,beam,z1,z2,h2):
     return [(x+ox*w/2,y+oy*w/2) for x,y,ox,oy,z,h,w in stations]+[(x-ox*w/2,y-oy*w/2) for x,y,ox,oy,z,h,w in reversed(stations)]
 
 
+def compact_battery_holder(p):
+    return p.battery_holder_style==BATTERY_HOLDER_STYLES[1]
+
+
+def open_battery_holder(p):
+    return p.battery_holder_style==BATTERY_HOLDER_STYLES[2]
+
+
+def frame_battery_holder(p):
+    return p.battery_holder_style==BATTERY_HOLDER_STYLES[3]
+
+
+def integrated_battery_holder(p):
+    return frame_battery_holder(p) or p.battery_mount=='Integrated'
+
+
+def battery_fastener_bottom(p,key,drop=0.):
+    return -p.battery_tab_h-drop if p.battery_enabled and key in battery_mounts(p) else 0.
+
+
+def frame_ladder_anchors(p):
+    """Four broad outer-wall landings, independent of the AIO mounting axes."""
+    a=p.battery_w/2+p.battery_clearance+p.battery_wall/2
+    lo,hi=battery_stations(p)
+    z=guard_bottom(p)+min(.12,p.guard_height*.04)
+    h=min(p.battery_frame_anchor_height,p.guard_height-2*(z-guard_bottom(p)))
+    _,ro=guard_radii_at(p,z+h/2)
+    result=[]
+    for key,(mx,my) in motors(p).items():
+        side=-1 if key.endswith('L') else 1
+        y=hi if key.startswith('F') else lo
+        start=(side*a,y)
+        dx,dy=start[0]-mx,start[1]-my
+        d=math.hypot(dx,dy)
+        if d<1e-6:raise ValueError('Ladder rail end coincides with motor axis.')
+        # Bridge ends outside the guard; a separate conformal saddle embeds
+        # into the outer wall and carries the load across its whole height.
+        radius=ro+frame_ladder_anchor_depth(p)*.45
+        end=(mx+dx*radius/d,my+dy*radius/d)
+        result.append((key,start,end,z,h))
+    return result
+
+
+def frame_ladder_root(p,key,start,end):
+    """Full-width transverse root with a positive landing on the side rail.
+
+    Keep its inner edge outside the battery fit envelope, even when the
+    anchor is wider than the rail. The original duct position is unchanged.
+    """
+    front=key.startswith('F');sign=1 if front else -1
+    side=-1 if key.endswith('L') else 1
+    y=start[1];band=battery_band_width(p)
+    bars=frame_ladder_top_bars(p)
+    if len(bars)>=2:y,band=bars[-1 if front else 0]
+    y-=sign*min(.35,band*.3)
+    a=p.battery_w/2+p.battery_clearance
+    width=p.battery_frame_anchor_width
+    x=start[0]
+    # Iterate the cross-section normal after moving the root outwards.
+    for _ in range(12):
+        dx,dy=end[0]-x,end[1]-y
+        length=math.hypot(dx,dy)
+        if length<.01:raise ValueError('Frame ladder anchor is too short; adjust rung spacing or anchor width.')
+        nx,ny=-dy/length,dx/length
+        new_x=side*(a+max(p.battery_wall/2,abs(nx)*width/2))
+        if abs(new_x-x)<1e-8:break
+        x=new_x
+    dx,dy=end[0]-x,end[1]-y;length=math.hypot(dx,dy)
+    if length<.01:raise ValueError('Frame ladder anchor is too short; adjust rung spacing or anchor width.')
+    return (x,y),(-dy/length,dx/length)
+
+
+def frame_ladder_anchor_depth(p):
+    return max(.55,min(1.2,p.battery_wall))
+
+
+def frame_ladder_anchor_saddle_width(p):
+    return p.battery_frame_anchor_width+max(.8,p.battery_wall)
+
+
+def battery_band_width(p):
+    if frame_battery_holder(p):return p.battery_frame_rung
+    if open_battery_holder(p):return p.battery_open_width
+    return p.battery_ladder_band if compact_battery_holder(p) else p.battery_band
+
+
+def battery_band_spacing(p):
+    if frame_battery_holder(p):return p.battery_frame_spacing
+    if open_battery_holder(p):return p.battery_open_spacing
+    return p.battery_ladder_spacing if compact_battery_holder(p) else p.battery_spacing
+
+
 def battery_stations(p):
-    return (p.battery_y-p.battery_spacing/2,p.battery_y+p.battery_spacing/2)
+    spacing=battery_band_spacing(p)
+    return (p.battery_y-spacing/2,p.battery_y+spacing/2)
+
+
+def battery_retaining_bands(p):
+    """All full-height U bands (centre Y, axial width)."""
+    lo,hi=battery_stations(p);b=battery_band_width(p)
+    if not (open_battery_holder(p) or frame_battery_holder(p)):return [(lo,b),(hi,b)]
+    n=max(2,min(5,int(p.battery_frame_count if frame_battery_holder(p) else p.battery_open_count)))
+    return [(lo+(hi-lo)*i/(n-1),b) for i in range(n)]
+
+
+def frame_ladder_top_bars(p):
+    """Independent upper retaining bars with axial battery insertion."""
+    if not frame_battery_holder(p):return []
+    n=p.battery_frame_top_count
+    if n<=0:return []
+    lo,hi=battery_stations(p);w=p.battery_frame_top_width
+    # Keep upper rungs within the rail-end envelope, even when wider than the floor rungs.
+    inset=max(0.,(w-battery_band_width(p))/2)
+    lo+=inset;hi-=inset
+    if n==1:return [(p.battery_y,w)]
+    return [(lo+(hi-lo)*i/(n-1),w) for i in range(n)]
+
+
+def battery_ladder_footprints(p):
+    """Extra floor members, contained inside the end band envelope."""
+    if not (compact_battery_holder(p) or frame_battery_holder(p)):return []
+    a=p.battery_w/2+p.battery_clearance;t=p.battery_wall
+    lo,hi=battery_stations(p)
+    def rect(x0,x1,y0,y1):return [(x0,y0),(x1,y0),(x1,y1),(x0,y1)]
+    # Full wall-width lower rails connect both end loops and the optional rung.
+    result=[rect(-a-t,-a,lo,hi),rect(a,a+t,lo,hi)]
+    if compact_battery_holder(p) and p.battery_ladder_middle:
+        h=p.battery_ladder_rung/2
+        result.append(rect(-a-t,a+t,p.battery_y-h,p.battery_y+h))
+    return result
+
+
+def battery_band_footprints(p):
+    a=p.battery_w/2+p.battery_clearance+p.battery_wall
+    return [[(-a,cy-b/2),(a,cy-b/2),(a,cy+b/2),(-a,cy+b/2)] for cy,b in battery_retaining_bands(p)+frame_ladder_top_bars(p)] + battery_ladder_footprints(p)
 
 def battery_top(p):
-    return -p.battery_tab_h-p.battery_head_gap-p.battery_clearance
+    return -(p.battery_tab_h if not frame_battery_holder(p) or battery_mounts(p) else 0.)-p.battery_head_gap-p.battery_clearance
 
 def battery_mounts(p):
     """The only fastener axes are the original AIO mounting axes."""
-    return posts(p)
+    return {k:xy for k,xy in posts(p).items() if getattr(p,"battery_frame_aio_"+k.lower())} if frame_battery_holder(p) else posts(p)
 
 def battery_web(p):
     """Flat mounting web on the underside: two rails and arms to AIO posts.
@@ -1748,7 +1917,7 @@ def battery_web(p):
     width=p.battery_wall
     # The U bands already join the rails across the battery. Do not add
     # redundant crossbars across the opening or rail ends beyond the bands.
-    links=[((-a,lo),(-a,hi),width),((a,lo),(a,hi),width)]
+    links=[] if frame_battery_holder(p) else [((-a,lo),(-a,hi),width),((a,lo),(a,hi),width)]
     for x,y in battery_mounts(p).values():
         yy=max(lo,min(hi,y))
         # For a post on the centreline attach symmetrically to both rails.
@@ -1794,11 +1963,11 @@ def battery_reinforcement_layers(p):
     embedded halfway into the bands, including the underside corners.
     Thickness remains limited to the wall depth to preserve the battery fit.
     """
+    if frame_battery_holder(p):return []
     a=p.battery_w/2+p.battery_clearance;t=p.battery_wall
-    lo,hi=battery_stations(p);floor=battery_top(p)-p.battery_h-p.battery_clearance-t
-    if hi-lo<=p.battery_band:return []
-    embed=p.battery_band/2
-    lo+=embed;hi-=embed
+    floor=battery_top(p)-p.battery_h-p.battery_clearance-t
+    bands=battery_retaining_bands(p)
+    embed=battery_band_width(p)/2
     result=[]
     def layers(style,v0,v1,thickness,emit):
         if style=='None' or min(hi-lo,v1-v0)<.05:return
@@ -1808,22 +1977,25 @@ def battery_reinforcement_layers(p):
         combined=style==INFILL_STYLES[2]
         panel=depth*.6 if combined else depth
         if style in (INFILL_STYLES[0],INFILL_STYLES[2]):
-            overlap=min(.15,p.battery_band*.2,t*.4)
+            overlap=min(.15,battery_band_width(p)*.2,t*.4)
             emit([(lo-overlap,v0),(hi+overlap,v0),(hi+overlap,v1),(lo-overlap,v1)],start,panel)
         if style in (INFILL_STYLES[1],INFILL_STYLES[2]):
             join=min(.05,depth*.1) if combined else 0.
             offset=panel-join if combined else 0.
             for pts in _holder_cross(lo,hi,v0,v1,p.battery_cross_width,embed):
                 emit(pts,start+offset,depth-offset)
-    for side in (-1,1):
-        def side_layer(pts,start,depth):
-            inner=a+start;outer=inner+depth
-            result.append(('YZ',pts,inner if side>0 else -outer,depth))
-        layers(p.battery_side_reinforcement,floor,0.,p.battery_side_extra,side_layer)
-    def bottom_layer(pts,start,depth):
-        # Canonical u/v is length/width; transpose for the XY floor.
-        result.append(('XY',[(v,u) for u,v in reversed(pts)],floor+t-start-depth,depth))
-    layers(p.battery_bottom_reinforcement,-a-t,a+t,p.battery_bottom_extra,bottom_layer)
+    for (c0,_),(c1,_) in zip(bands,bands[1:]):
+        lo,hi=c0+embed,c1-embed
+        if hi<=lo:continue
+        for side in (-1,1):
+            def side_layer(pts,start,depth):
+                inner=a+start;outer=inner+depth
+                result.append(('YZ',pts,inner if side>0 else -outer,depth))
+            layers(p.battery_side_reinforcement,floor,0.,p.battery_side_extra,side_layer)
+        def bottom_layer(pts,start,depth):
+            # Canonical u/v is length/width; transpose for the XY floor.
+            result.append(('XY',[(v,u) for u,v in reversed(pts)],floor+t-start-depth,depth))
+        layers(p.battery_bottom_reinforcement,-a-t,a+t,p.battery_bottom_extra,bottom_layer)
     return result
 
 
@@ -1843,9 +2015,11 @@ def battery_tool_blocked(p,x,y):
     r=p.battery_tool_d/2
     # Each U band spans the entire width at its bottom. Neither the bands
     # nor lower reinforcement are drilled to create screwdriver access.
-    for cy in battery_stations(p):
-        dx=max(0,abs(x)-(a+t));dy=max(0,abs(y-cy)-p.battery_band/2)
+    for cy,b in battery_retaining_bands(p):
+        dx=max(0,abs(x)-(a+t));dy=max(0,abs(y-cy)-b/2)
         if math.hypot(dx,dy)<r-.00001:return True
+    for footprint in battery_ladder_footprints(p):
+        if pad_edge_clearance(footprint,x,y)>-r+.00001:return True
     # Conservatively project reinforcement below the mounting web onto XY.
     for plane,pts,start,depth in battery_reinforcement_layers(p):
         if plane=='XY':
@@ -1946,17 +2120,18 @@ def board_distance(p,x,y,margin=0.):
 
 
 @_memo_profile
-def guard_aio_clearances(p,margin=0.):
+def guard_aio_clearances(p,margin=0.,vertical_margin=None,*,open_to_rim=False):
     """Analytic intersection of the rotated board footprint and guard radii.
 
     Return (motor, outer penetration, remaining radial wall bound). The
     relief opens to the upper rim, without touching the inner surface.
     """
-    lo=max(guard_bottom(p),p.post_h-margin)
+    vertical=margin if vertical_margin is None else vertical_margin
+    lo=max(guard_bottom(p),p.post_h-vertical)
     hi=guard_bottom(p)+p.guard_height
-    if hi<=lo or p.post_h+p.aio_h+margin<=guard_bottom(p):return []
-    if margin==0.:hi=min(hi,p.post_h+p.aio_h)
-    if hi<=lo:return []
+    if hi<=lo+1e-7 or p.post_h+p.aio_h+vertical<=guard_bottom(p)+1e-7:return []
+    if not open_to_rim:hi=min(hi,p.post_h+p.aio_h+vertical)
+    if hi<=lo+1e-7:return []
     zs=[lo,hi]+[z for z,_,_ in guard_profile(p) if lo<z<hi]
     radii=[guard_radii_at(p,z) for z in zs]
     ri=max(a for a,b in radii);ro=max(b for a,b in radii)
@@ -1967,8 +2142,12 @@ def guard_aio_clearances(p,margin=0.):
     return out
 
 
+def guard_relief_clearances(p):
+    return guard_aio_clearances(p,p.aio_guard_clearance_xy,p.aio_guard_clearance_z,open_to_rim=True)
+
+
 def guard_relief_possible(p):
-    rows=guard_aio_clearances(p,.2)
+    rows=guard_relief_clearances(p)
     return bool(rows) and all(remaining>=max(.8,2*p.extrusion)-1e-7 for _,_,remaining in rows)
 
 
@@ -1986,6 +2165,7 @@ def validate(p):
 
 def _validation_result(p):
     errors=[];warnings=[]
+    if not (0<=p.aio_guard_clearance_xy<=3 and 0<=p.aio_guard_clearance_z<=3):errors.append('AIO guard clearances must be 0–3 mm.')
     if p.support_pattern not in SUPPORT_PATTERNS:errors.append('Unknown motor support pattern.')
     if paired_support(p):
         if p.motor_mount!='3-hole':errors.append('Angled pairs require three motor mounting holes. Select Radial for other motor patterns.')
@@ -2204,11 +2384,16 @@ def _validation_result(p):
         if any(math.hypot(x-mx,y-my)<p.prop/2+p.post_d/2 for mx,my in ms) and p.post_h>=p.prop_z-.15: errors.append('AIO post reaches propeller swept volume.');break
     # Report the guard/board clash while editing, not only after an exact build.
     overlaps=guard_aio_clearances(p)
-    if overlaps:
+    relief_rows=guard_relief_clearances(p) if p.aio_guard_relief else []
+    if relief_rows and guard_relief_possible(p):
+        names=', '.join(name for name,_,_ in relief_rows)
+        warnings.append(f'AIO clearance relief: {names}; minimum remaining radial wall {min(r[2] for r in relief_rows):.2f} mm (geometric estimate).')
+    elif relief_rows:
+        names=', '.join(name for name,_,_ in relief_rows)
+        warnings.append(f'AIO clearance relief at {names} would leave insufficient wall. Reduce the safety margins or adjust board / guard dimensions.')
+    elif overlaps:
         names=', '.join(name for name,_,_ in overlaps)
-        if p.aio_guard_relief and guard_relief_possible(p):
-            warnings.append(f'AIO clearance relief: {names}; minimum remaining radial wall {min(r[2] for r in guard_aio_clearances(p,.2)):.2f} mm (geometric estimate).')
-        elif guard_relief_possible(p):
+        if guard_relief_possible(p):
             warnings.append(f'AIO overlaps {names} guards independently of structural links. Enable local AIO guard relief or adjust board / guard dimensions.')
         else:
             warnings.append(f'AIO overlaps {names} guards; local relief would leave insufficient wall. Adjust board / guard dimensions or mounting height.')
@@ -2224,16 +2409,37 @@ def _validation_result(p):
         if ((p.battery_side_reinforcement!='None' and p.battery_side_extra>p.battery_wall) or
                 (p.battery_bottom_reinforcement!='None' and p.battery_bottom_extra>p.battery_wall)):
             warnings.append('Battery reinforcement thickness is limited to the holder wall thickness to keep the reinforcement flush.')
-        if (p.battery_side_reinforcement!='None' or p.battery_bottom_reinforcement!='None') and p.battery_spacing<=p.battery_band:
+        if p.battery_holder_style not in BATTERY_HOLDER_STYLES:errors.append('Unknown battery holder style.')
+        band=battery_band_width(p);spacing=battery_band_spacing(p)
+        if compact_battery_holder(p):
+            if not (.5<=band<=20 and 1<=spacing<=100 and .5<=p.battery_ladder_rung<=20):errors.append('Invalid compact ladder dimensions.')
+            if p.battery_ladder_middle and p.battery_ladder_rung>=spacing-band:errors.append('Middle rung must fit between the end bands with an open gap on each side.')
+            if min(band,p.battery_wall,p.battery_ladder_rung if p.battery_ladder_middle else band)<p.extrusion:warnings.append('Compact ladder has members thinner than one extrusion path.')
+        if open_battery_holder(p):
+            if not (.5<=band<=20 and 1<=spacing<=100 and p.battery_open_count in (2,3,4,5)):
+                errors.append('Invalid open rung cradle dimensions.')
+            if spacing<=band*(max(2,p.battery_open_count)-1):
+                errors.append('Open rung cradle needs an open gap between every retaining strap.')
+            if min(band,p.battery_wall)<p.extrusion:warnings.append('Open rung cradle has members thinner than one extrusion path.')
+        if frame_battery_holder(p):
+            if not (.5<=band<=20 and 1<=spacing<=100 and p.battery_frame_count in (2,3,4,5) and 0<=p.battery_frame_lip<=10 and .5<=p.battery_frame_anchor_width<=8 and .5<=p.battery_frame_anchor_height<=12):errors.append('Invalid frame ladder dimensions.')
+            if spacing<=band*(max(2,p.battery_frame_count)-1):errors.append('Frame ladder needs a gap between floor rungs.')
+            if p.battery_frame_top_count not in range(6) or not .5<=p.battery_frame_top_width<=20:errors.append('Invalid upper ladder rung dimensions.')
+            if p.battery_frame_top_count and p.battery_frame_top_width>spacing+band:errors.append('Upper rung exceeds ladder length.')
+            if p.battery_frame_top_count>1 and spacing-max(0.,p.battery_frame_top_width-band)<=p.battery_frame_top_width*(p.battery_frame_top_count-1):errors.append('Frame ladder needs a gap between upper rungs.')
+            if p.battery_frame_top_count and p.battery_frame_top_width<p.extrusion:warnings.append('Upper ladder rung is thinner than one extrusion path.')
+            if p.battery_frame_lip>p.battery_h:errors.append('Frame ladder side lip must not exceed battery height.')
+            if min(band,p.battery_wall,p.battery_frame_anchor_width)<p.extrusion:warnings.append('Frame ladder has members thinner than one extrusion path.')
+        if (p.battery_side_reinforcement!='None' or p.battery_bottom_reinforcement!='None') and spacing<=band:
             errors.append('Battery reinforcement needs a gap between the retaining bands.')
-        if p.battery_spacing+p.battery_band>p.battery_l:errors.append('Battery bands extend beyond battery length.')
-        if p.battery_band<.5:errors.append('Battery band is too narrow.')
-        if p.battery_mount_width<p.post_hole+1:errors.append('Battery mounting tabs need at least 0.5 mm material around the shared AIO hole.')
-        if p.battery_tool_d<p.post_hole:errors.append('Screw access diameter must be at least the AIO mounting hole diameter.')
-        if p.battery_spacing<p.battery_band:errors.append('Battery bands overlap.')
+        if spacing+band>p.battery_l:errors.append('Battery bands extend beyond battery length.')
+        if band<.5:errors.append('Battery band is too narrow.')
+        if battery_mounts(p) and p.battery_mount_width<p.post_hole+1:errors.append('Battery mounting tabs need at least 0.5 mm material around the shared AIO hole.')
+        if battery_mounts(p) and p.battery_tool_d<p.post_hole:errors.append('Screw access diameter must be at least the AIO mounting hole diameter.')
+        if spacing<band:errors.append('Battery bands overlap.')
         for name,(x,y) in battery_mounts(p).items():
             if (not top_fastening(p) or separate_holder_screws(p)) and battery_tool_blocked(p,x,y):warnings.append(f'{name} AIO screw access may be obstructed by a battery band or reinforcement. The holder is not drilled for access. Adjust band spacing, battery position or reinforcement; check with the actual tool.')
-        if p.battery_mount=='Integrated':warnings.append('Integrated battery holder: check supports and bridging in your slicer. '+('AIO posts retain blind top pilots.' if top_fastening(p) else 'AIO mounting through-holes remain open.'))
+        if integrated_battery_holder(p):warnings.append('Integrated battery holder: check supports and bridging in your slicer. '+('AIO posts retain blind top pilots.' if top_fastening(p) else 'AIO mounting through-holes remain open.'))
         if not top_fastening(p):warnings.append('Shared AIO through-holes: use suitable through-fasteners and compatible nuts or existing AIO hardware; do not rely on threads in printed plastic. Verify head clearance, board/grommet stack height, and screw length.')
     if min(p.wall,p.support_width,p.support_tip_width if p.support_taper else p.support_width,p.bridge_width,p.rib_width if p.rib_h and (p.support_ribs or any(row["rib"] for row in p.links)) and p.rib_width>0 else p.wall)<p.extrusion: warnings.append('One or more features are thinner than a single extrusion path.')
     if p.prop>51: warnings.append('Larger fully printed frames need independent rigidity, vibration and impact testing; this is not structural certification.')
