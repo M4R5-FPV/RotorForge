@@ -124,8 +124,9 @@ def _battery_holder_cavity(p,drop=0.):
     band=model.battery_band_width(p)
     y0=min(lo-band/2,p.battery_y-p.battery_l/2-p.battery_clearance)
     y1=max(hi+band/2,p.battery_y+p.battery_l/2+p.battery_clearance)
-    floor=model.battery_top(p)-p.battery_h-p.battery_clearance-drop
-    return box(-a,y0,floor,2*a,y1-y0,-drop-floor)
+    floor=model.battery_floor(p)+p.battery_wall-drop
+    top=max(0.,model.battery_top(p)+p.battery_clearance) if p.battery_align_motor_pads else 0.
+    return box(-a,y0,floor,2*a,y1-y0,top-drop-floor)
 
 
 def _cut_strut_at_stop(shape,stop):
@@ -190,83 +191,52 @@ def _integrated_union(body,holder):
     raise ValueError('Integrated battery holder cannot form one valid solid with the main frame. Check mounting tab/post overlap and individual strut intersections.')
 
 
-def _ladder_ramp(start,end,z0,z1,h0,h1,width,root_normal,tangent):
-    """Full-height rail root, broad tangential landing, no knife-edge tips."""
-    V,P=_api();dx,dy=end[0]-start[0],end[1]-start[1]
-    if math.hypot(dx,dy)<.01:raise ValueError('Frame ladder anchor is too short; adjust rung spacing.')
-    nx,ny=tangent
-    ux,uy=root_normal
-    if nx*ux+ny*uy<0:nx,ny=-nx,-ny
-    def section(center,ux,uy,w,z,h):
-        x,y=center;vx,vy=ux*w/2,uy*w/2
-        pts=[V(x-vx,y-vy,z),V(x+vx,y+vy,z),V(x+vx,y+vy,z+h),V(x-vx,y-vy,z+h)]
-        return P.makePolygon(pts+[pts[0]])
-    return refined(P.makeLoft([section(start,ux,uy,width,z0,h0),section(end,nx,ny,width,z1,h1)],True,True))
+def _ladder_ramp(root,outer,bands,approach,end,z0,z1,h1,width,normal):
+    """One constant plan-width strip, without per-upright height changes.
 
-
-def _ladder_saddle(p,key,end,z,h):
-    """Revolve an outer-wall patch following every actual flare/rim station.
-
-    Inner surface stays strictly inside the wall thickness, not coincident
-    with the bore. Neither the ramp nor saddle ever cuts the original duct.
+    The last two sections are level at the requested duct landing height;
+    their embedded material is subsequently clipped to the actual bore.
     """
-    V,P=_api();mx,my=model.motors(p)[key]
-    angle=math.atan2(end[1]-my,end[0]-mx)
-    depth=model.frame_ladder_anchor_depth(p)
-    _,ro=model.guard_radii_at(p,z+h/2)
-    half=model.frame_ladder_anchor_saddle_width(p)/(2*ro)
-    theta=angle-half;ux,uy=math.cos(theta),math.sin(theta)
-    rows=[(zz,*model.guard_radii_at(p,zz)) for zz in [z]+[v[0] for v in model.guard_profile(p) if z<v[0]<z+h]+[z+h]]
-    def point(r,zz):return V(mx+r*ux,my+r*uy,zz)
-    # Embed into the outer 55% of the wall, safely clear of the inner skin.
-    pts=[point(outer+depth,zz) for zz,inner,outer in rows]
-    pts.extend(point(outer-(outer-inner)*.55,zz) for zz,inner,outer in reversed(rows))
-    patch=P.Face(P.makePolygon(pts+[pts[0]])).revolve(V(mx,my,0),V(0,0,1),math.degrees(2*half))
-    return refined(patch),(-math.sin(angle),math.cos(angle))
+    V,P=_api();nx,ny=normal
+    l,r,_,_,height=bands[0]
+    def wire(pts):return P.makePolygon(pts+[pts[0]])
+    # The two rail sections retain the full original embedded footprint.
+    wires=[wire([V(x,l,z0),V(x,r,z0),V(x,r,z0+height),V(x,l,z0+height)]) for x in (root,outer)]
+    for cx,cy in (approach,end):
+        wires.append(wire([V(cx+nx*width*u,cy+ny*width*u,z1+h1*v)
+                           for u,v in ((-.5,0),(.5,0),(.5,1),(-.5,1))]))
+    ramp=P.makeLoft(wires,True,True)
+    if not _valid_solid(ramp):raise ValueError('Frame ladder transition cannot form a valid solid. Check anchor dimensions.')
+    return ramp
 
 
-def _ladder_exterior_shield(p,key):
-    """Only the conformal saddle embeds in the guard, never its ramp."""
-    V,P=_api();mx,my=model.motors(p)[key];profile=guard_profile(p)
-    gap=min(.08,model.frame_ladder_anchor_depth(p)*.15)
-    lo,_,r0=profile[0];hi,_,r1=profile[-1]
-    rows=[(lo-.04,r0+gap)]+[(z,ro+gap) for z,ri,ro in profile]+[(hi+.04,r1+gap)]
-    pts=[V(mx,my,rows[0][0])]+[V(mx+r,my,z) for z,r in rows]+[V(mx,my,rows[-1][0]),V(mx,my,rows[0][0])]
-    return P.Face(P.makePolygon(pts)).revolve(V(mx,my,0),V(0,0,1),360)
+def _ladder_bore_shields(p,floor):
+    """Protect the actual duct bore AND the projected prop clearance below it.
 
-
-def _trim_ladder_root(p,key,ramp,cage):
-    """Keep the transition flush with the existing cage on its inboard side.
-
-    A diagonal, full-width root can extend into the open bay alongside an
-    upright or above a lower rail. Remove only that excess from the ramp;
-    preserve its entire exterior span and all overlap already inside the cage.
-    The outer rail face is derived from the actual battery fit and wall width.
+    Unlike the motor-support shield this extends over the entire holder
+    strut Z range. A long rising strut cannot leave a spur below the rim.
+    Only battery supports are cut; motor pads, spokes and ducts are untouched.
     """
-    bb=_shape_bounds(ramp)
-    outer=p.battery_w/2+p.battery_clearance+p.battery_wall
-    # The whole inboard portion is checked against the real cage, including
-    # the independently adjustable upper bars, lower rungs and lip height.
-    margin=.1
-    if key.endswith('L'):
-        x0=-outer;x1=bb.XMax+margin
-    else:
-        x0=bb.XMin-margin;x1=outer
-    if x1-x0<=1e-7:return ramp
-    window=box(x0,bb.YMin-margin,bb.ZMin-margin,x1-x0,bb.YLength+2*margin,bb.ZLength+2*margin)
-    excess=window.cut(cage)
-    if excess.isNull() or _clash(ramp,excess)<=1e-7:return ramp
-    trimmed=refined(ramp.cut(excess))
-    if not _valid_solid(trimmed) or _clash(trimmed,cage)<=1e-7:
-        raise ValueError(f'Frame ladder {key} root cannot be trimmed flush while retaining its rail attachment. Check anchor width and rung spacing.')
-    return trimmed
+    V,P=_api();profile=guard_profile(p)
+    margin=min(.16,p.wall*.30)
+    lo,ri0,_=profile[0];hi,ri1,_=profile[-1]
+    bottom=min(floor,lo)-.1
+    top=max(hi,model.battery_top(p)+p.battery_clearance+p.battery_wall,floor+p.battery_wall+p.battery_frame_lip)+.1
+    # Below the lower rim reserve the entire lower opening, rather than
+    # allowing an exposed terminal tip to enter the projected prop space.
+    rows=[(bottom,ri0+margin)]+[(z,ri+margin) for z,ri,_ in profile]+[(top,ri1+margin)]
+    out=[]
+    for x,y in model.motors(p).values():
+        pts=[V(x,y,bottom)]+[V(x+r,y,z) for z,r in rows]+[V(x,y,top),V(x,y,bottom)]
+        out.append(P.Face(P.makePolygon(pts)).revolve(V(x,y,0),V(0,0,1),360))
+    return out
 
 
 def _frame_ladder(p,drop=0.,body=None):
     """Independent lower rails, upper retaining bars and separate duct anchors."""
     a=p.battery_w/2+p.battery_clearance;t=p.battery_wall
     lo,hi=model.battery_stations(p);b=model.battery_band_width(p)
-    floor=model.battery_top(p)-drop-p.battery_h-p.battery_clearance-t
+    floor=model.battery_floor(p)-drop
     rail_h=t+p.battery_frame_lip
     parts=[box(x,lo-b/2,floor,t,hi-lo+b,rail_h) for x in (-a-t,a)]
     parts.extend(box(-a-t,y-w/2,floor,2*(a+t),w,t) for y,w in model.battery_retaining_bands(p))
@@ -277,28 +247,32 @@ def _frame_ladder(p,drop=0.,body=None):
         parts.append(box(-a-t,y-w/2,roof,2*(a+t),w,t))
         for x in (-a-t,a):
             parts.append(box(x,y-w/2,floor,t,w,roof+t-floor))
-    # The ramp meets the outside of its saddle. It must not penetrate
-    # the duct itself, especially near an existing motor-support landing.
+    # Each constant-width ramp extends directly into its duct wall.
+    # Protect the inner surface, not the exterior: a positive-volume
+    # overlap with the actual wall is necessary for the final union.
     cage=fuse(parts)
     parts=[cage]
-    shields={key:_ladder_exterior_shield(p,key) for key in model.motors(p)}
-    top_bars=model.frame_ladder_top_bars(p)
-    for key,start,end,z,h in model.frame_ladder_anchors(p):
-        root_h=rail_h
-        # Tie into the full-height upright of the outer upper bar if present,
-        # rather than leaving the entire cage suspended from the low rail.
-        if len(top_bars)>=2:
-            root_h=max(rail_h,roof+t-floor)
-        root,root_normal=model.frame_ladder_root(p,key,start,end)
-        saddle,tangent=_ladder_saddle(p,key,end,z,h)
-        ramp=_ladder_ramp(root,end,floor,z,root_h,h,p.battery_frame_anchor_width,root_normal,tangent)
-        ramp=_clip_to_guard_shields(ramp,list(shields.values()),f'Frame ladder {key} exterior transition')
-        ramp=_trim_ladder_root(p,key,ramp,cage)
-        if _clash(ramp,saddle)<1e-6:
-            raise ValueError(f'Frame ladder {key} transition does not overlap its duct saddle. Adjust anchor width or rung spacing.')
-        if body is not None and _clash(saddle,body)<1e-6:
-            raise ValueError(f'Frame ladder {key} saddle does not meet the duct. Adjust holder spacing or frame geometry.')
-        parts.extend((ramp,saddle))
+    shields=_ladder_bore_shields(p,floor)
+    guards={key:relieve_guard(p,guard(p,*xy)) for key,xy in model.motors(p).items()}
+    for key,start,end,z,h,slot in model.frame_ladder_anchors(p):
+        root,outer,normal,bands=model.frame_ladder_transition(p,key,start,end,slot)
+        approach,buried=model.frame_ladder_terminal(p,key,start,end,z,h,floor,slot)
+        width=model.frame_ladder_width(p,key,start,end,slot)
+        ramp=_ladder_ramp(root,outer,bands,approach,buried,floor,z,h,width,normal)
+        ramp=_clip_to_guard_shields(ramp,shields,f'Frame ladder {key} direct transition')
+        # The root is constructed entirely inside the rail/upright outline.
+        # Verify the full cross-section, without trimming an already valid root.
+        area=sum((r-l)*height for l,r,_,_,height in bands)
+        expected=abs(outer-root)*area
+        if _clash(ramp,cage)<expected*.98:
+            raise ValueError(f'Frame ladder {key} transition loses its full rail landing. Adjust anchor width or rung spacing.')
+        contact=ramp.common(guards[key])
+        if contact.isNull() or _shape_volume(contact)<1e-6 or (body is not None and _clash(contact,body)<1e-6):
+            raise ValueError(f'Frame ladder {key} transition does not meet the duct wall. Adjust duct angle, anchor width or rung spacing.')
+        cb=_shape_bounds(contact)
+        if abs(cb.ZMin-z)>.05 or abs(cb.ZMax-(z+h))>.05:
+            raise ValueError(f'Frame ladder {key} cannot reach the requested duct landing height across its full thickness. Adjust attachment height, angle or rung spacing.')
+        parts.append(ramp)
     for aa,bb,width in model.battery_web(p):
         flange=-drop;web_z=flange-p.battery_tab_h
         # Optional post links only; rise outside the battery side before
@@ -329,7 +303,7 @@ def _battery_holder(p, drop=0., body=None, integrated=False):
     if model.frame_battery_holder(p):return _frame_ladder(p,drop,body)
     V,P=_api()
     a=p.battery_w/2+p.battery_clearance;t=p.battery_wall;b=model.battery_band_width(p)
-    flange=-drop;floor=model.battery_top(p)-drop-p.battery_h-p.battery_clearance-t
+    flange=-drop;floor=model.battery_floor(p)-drop
     # Positive-volume joins between bands, webs and mounting collars.
     pieces=[]
     for cy,b in model.battery_retaining_bands(p):
@@ -773,6 +747,25 @@ def _fit_paired_rim(p,beam,shape,uniform=False):
     return out
 
 
+def straight_motor_beam(p,beam,z1,z2,h2,rib=False):
+    """Straight ruled solid, capped inside the original duct envelope."""
+    V,P=_api()
+    shape=_ordered_support_loft(model.straight_support_sections(p,beam,z1,z2,h2,rib))
+    x,y=model.support_motor_center(p,beam)
+    profile=model.guard_profile(p)
+    # Clip only the beam, never the guard. Use a small radial inset so
+    # the concealed cap cannot leave coincident exterior faces.
+    bottom=min(_shape_bounds(shape).ZMin,profile[0][0])-.1
+    top=max(_shape_bounds(shape).ZMax,profile[-1][0])+.1
+    rows=[(bottom,profile[0][2])]+[(z,ro) for z,_,ro in profile]+[(top,profile[-1][2])]
+    margin=min(.015,p.wall*.04)
+    pts=[V(x,y,bottom)]+[V(x+ro-margin,y,z) for z,ro in rows]+[V(x,y,top),V(x,y,bottom)]
+    envelope=P.Face(P.makePolygon(pts)).revolve(V(x,y,0),V(0,0,1),360)
+    shape=refined(shape.common(envelope))
+    if not _valid_solid(shape):raise ValueError('Straight motor support cannot form one valid solid.')
+    return shape
+
+
 def raised_beam(p,beam,z1,z2,h2,rib=False):
     V,P=_api();wires=[]
     is_pair=model.paired_support(p) and beam in model.support_beams(p)
@@ -935,6 +928,23 @@ def _build_frame_assembly(p):
         trim_motor=(battery_cutter is not None and i<len(ms)*model.supports_per_motor(p) and q is not p)
         a,b,w1,w2,bend,h,rib=beam
         outside=model.outer_support(p) and i<len(ms)*model.supports_per_motor(p)
+        if model.straight_support(p) and i<len(ms)*model.supports_per_motor(p):
+            # Keep the complete direct connection; do not silently reroute
+            # or cut it at the holder. Existing exact clearance checks apply.
+            trim_motor=False
+            try:
+                main=add_strut(straight_motor_beam(q,beam,z1,z2,h2))
+                x,y=model.support_motor_center(q,beam)
+                motor=list(ms)[i//model.supports_per_motor(p)]
+                pad=(cylinder(x,y,base,p.motor_pad_d/2,p.motor_pad_h) if p.motor_pad_shape=='Round'
+                     else prism([(x+u,y+v) for u,v in model.pad_outline(p,motor)],base,p.motor_pad_h))
+                if main is None or not _valid_solid(main) or _clash(main,pad)<=1e-7 or _clash(main,guards[i//model.supports_per_motor(p)])<=1e-7:
+                    raise ValueError('Straight support must retain positive overlap with both pad and duct after seating clearance.')
+                if rib and q.rib_width>0 and q.rib_h>0:add_strut(straight_motor_beam(q,beam,z1,z2,h2,True))
+            except Exception as exc:
+                motor=list(ms)[i//model.supports_per_motor(p)]
+                raise ValueError(f'{motor} straight support {i%model.supports_per_motor(p)+1}: {exc}') from exc
+            continue
         if trim_motor:
             try:
                 group=[]
@@ -997,6 +1007,7 @@ def _build_frame_assembly(p):
     base=model.pad_bottom(p)
     for motor,(x,y) in ms.items():
         if p.motor_tabs:
+            for pts in model.motor_tab_foundations(p,motor):pieces.append(prism(pts,base,p.motor_pad_h))
             for pts in model.motor_tab_polygons(p,motor):pieces.append(prism(pts,base+p.motor_pad_h-.05,p.motor_tab_h+.05))
         if p.motor_screw_protection:
             for dx,dy in model.holes(p,motor):
@@ -1100,9 +1111,17 @@ def _build_frame_assembly(p):
                    for x,y in ps.values()]
             seat_loss=sum(_clash(body,seat) for seat in seats)
             if seat_loss<=1e-5:nominal=relieved
-    drop=_holder_drop(p,body,nominal)
+    if p.battery_align_motor_pads:
+        if _clash(body,refs['WhoopBattery'])>1e-5:
+            raise ValueError('Flat holder alignment: battery intersects the main frame. Adjust motor-pad height, battery dimensions or interfering links.')
+        if not integrated and _clash(body,nominal)>1e-5:
+            raise ValueError('Flat holder alignment: screw-on holder intersects the frame. Adjust the holder or frame; automatic lowering is disabled in this mode.')
+        drop=0.
+    else:drop=_holder_drop(p,body,nominal)
     if drop:refs['WhoopBattery']=_battery_reference(p,drop)
     holder=_battery_holder(p,drop,body,integrated) if drop or model.frame_battery_holder(p) else nominal
+    if p.battery_align_motor_pads and abs(holder.BoundBox.ZMin-model.pad_bottom(p))>1e-5:
+        raise ValueError('Flat holder alignment: a holder attachment extends below the motor-pad plane. Adjust duct or AIO attachment geometry.')
     # Keep every clearance check active, with the exact interfering part.
     for role,ref in refs.items():
         overlap=_clash(holder,ref)

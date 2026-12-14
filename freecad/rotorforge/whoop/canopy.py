@@ -3,6 +3,7 @@ from . import parameters as m
 from . import canopy_sculpted as sculpted
 from . import canopy_open as opened
 from . import canopy_arch as truss
+from . import canopy_tripod as tripod
 
 spacer_base = sculpted.spacer_base
 seat = sculpted.seat
@@ -15,10 +16,10 @@ shell_sections = sculpted.shell_sections
 camera_outline = sculpted.camera_outline
 camera_parts = sculpted.camera_parts
 camera_envelope = sculpted.camera_envelope
-mount_points = sculpted.mount_points
+def mount_points(p):return m.canopy_mount_posts(p)
 
 def _style(p):
-    return {m.OPEN_CANOPY: opened, m.TRUSS_CANOPY: truss}.get(p.canopy_style, sculpted)
+    return {m.OPEN_CANOPY: opened, m.TRUSS_CANOPY: truss, m.TRIPOD_CANOPY: tripod}.get(p.canopy_style, sculpted)
 
 def insertion_clearance(p):
     return _style(p).insertion_clearance(p)
@@ -31,14 +32,14 @@ def build(p):
         base=canopy_antenna.attach(p,base)
     if p.canopy_style==m.ARCH_CANOPY:
         base=truss.press_fit(p,base)
-    elif m.lens_retention(p):
+    elif m.lens_retention(p) and p.canopy_style!=m.TRIPOD_CANOPY:
         from . import canopy_lens
         base=canopy_lens.press_fit(p,base)
     return base
 
 def layout(p):
     radius,y,paths=_style(p).layout(p)
-    if m.lens_retention(p) and p.canopy_style!=m.ARCH_CANOPY:
+    if m.lens_retention(p) and p.canopy_style not in (m.ARCH_CANOPY,m.TRIPOD_CANOPY):
         from . import canopy_lens
         paths=paths+canopy_lens.outline(p)
     if m.antenna_enabled(p):

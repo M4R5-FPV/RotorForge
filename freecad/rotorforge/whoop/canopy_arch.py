@@ -84,7 +84,7 @@ def _root(p,paths,sign,front):
     if not candidates:
         raise ValueError('Twin-arch rib feet cannot clear the AIO screws. Reduce rib width or increase mounting pitch.')
     _,x,y=min(candidates)
-    return (x,y,seat(p)+p.canopy_tab_h*.30)
+    return (x,y,seat(p)+p.canopy_tab_h+.12)
 
 
 def _spec(p):
@@ -123,7 +123,7 @@ def _rib_scale(f):
     return .82+.18*_smoothstep(f/.20)+.13*_smoothstep((f-.72)/.18)
 
 
-def _rib(p,ctrl,paths,root,end,bore,rad):
+def _rib(p,ctrl,paths,root,end,bore,rad,foundation):
     V,P=g._api();w=p.canopy_arch_width/2;h=p.canopy_arch_depth/2;sections=[]
     # Align the buried foot with its supporting curved rail, rather than
     # cutting the rail edge with an oblique, full-width ellipse.
@@ -135,6 +135,26 @@ def _rib(p,ctrl,paths,root,end,bore,rad):
     rail_width=max(p.canopy_rail,p.post_hole+.65)/2+max(0,p.canopy_tab_d-max(p.canopy_rail,p.post_hole+.65))/2*abs(2*i/(len(path)-1)-1)**3
     off=abs((V(x,y,0)-V(*path[i],0)).dot(side))
     foot_h=max(.18,min(h*.83,rail_width-off-.12));foot_w=min(w*.85,max(.35,rail_width*1.05))
+    land=seat(p)+p.canopy_tab_h
+    # Verify the actual elliptical footprint against the curved BRep rail,
+    # not just the nearest centreline approximation. A short upright root
+    # begins inside the web and ends above it before the arch can flare.
+    def profile(c,xd,nd,rw,rh):
+        pts=[c+xd*(rw*math.cos(j*math.tau/24))+nd*(rh*math.sin(j*math.tau/24)) for j in range(24)]
+        pts.append(pts[0])
+        return P.Wire([g._smooth_edge(pts[j:j+7]) for j in range(0,24,6)])
+    embed=min(.30,p.canopy_tab_h*.45)
+    center=V(x,y,land-embed)
+    # Test with a small perimeter reserve, to avoid a tangential edge join.
+    for _ in range(14):
+        test=P.Face(profile(center,rail,side,foot_w+.06,foot_h+.06)).extrude(V(0,0,embed*.8))
+        if g._clash(test,foundation)>=test.Volume*.99999:break
+        foot_w*=.90;foot_h*=.90
+    else:raise ValueError('Twin-arch rib foot does not fit the curved mounting rail. Increase rail width or reduce arch width.')
+    if min(foot_w,foot_h)<.15:raise ValueError('Twin-arch rib foot is too narrow for a reliable landing. Increase rail width.')
+    # The buried and exposed root have the same planar profile. The root
+    # and loft share a face at z=land+.12 (no oblique clipping slivers).
+    foot=P.Face(profile(center,rail,side,foot_w,foot_h)).extrude(V(0,0,embed+.12))
     # Last profile lies in the tangent plane of the collar, with its minor
     # axis along the lens barrel. Keep the end cap inside the collar span.
     theta=math.radians(p.camera_tilt);axis=V(0,math.cos(theta),math.sin(theta));up=V(0,-math.sin(theta),math.cos(theta))
@@ -143,6 +163,11 @@ def _rib(p,ctrl,paths,root,end,bore,rad):
     if tangent.x<0:tangent=tangent*(-1)
     end_w=min(w*.80,max(.2,math.sqrt(max(.04,(rad-.10)**2-(bore+(rad-bore)*.42)**2))*.85))
     end_h=min(h*.85,(end-root)*.38)
+    # Fix the orientation once at each end. Repeated sign decisions along
+    # the curve can twist the spline sections through 180 degrees.
+    final=V(*ctrl[-1])-V(*ctrl[-2]);final=final*(1/final.Length)
+    final_x=V(1,0,0)-final*final.x;final_x=final_x*(1/max(1e-8,final_x.Length))
+    end_axis=axis if axis.dot(final.cross(final_x))>=0 else axis*(-1)
     # Closely spaced end sections constrain the loft and avoid spikes at
     # the rail and lens joins. The middle retains the chosen rib dimensions.
     fs=(0,.035,.075,.12,.19,.27,.36,.45,.54,.63,.72,.81,.88,.94,.975,1)
@@ -150,17 +175,23 @@ def _rib(p,ctrl,paths,root,end,bore,rad):
         c=V(*_bezier(ctrl,f));a=V(*_bezier(ctrl,max(0,f-.002)));b=V(*_bezier(ctrl,min(1,f+.002)));v=b-a;v=v*(1/v.Length)
         xx=V(1,0,0)-v*v.x;xx=xx*(1/max(1e-8,xx.Length));nn=v.cross(xx);nn=nn*(1/nn.Length)
         rr=rail;ss=side
-        if ss.dot(nn)<0:ss=ss*(-1)
-        ee=tangent;aa=axis
-        if aa.dot(nn)<0:aa=aa*(-1)
+        ee=tangent;aa=end_axis
         u=_smoothstep(f/.19);q=_smoothstep((f-.81)/.19)
         xdir=rr*(1-u)+xx*u;ndir=ss*(1-u)+nn*u
         xdir=xdir*(1-q)+ee*q;ndir=ndir*(1-q)+aa*q
         xdir=xdir*(1/xdir.Length);ndir=ndir-xdir*ndir.dot(xdir);ndir=ndir*(1/ndir.Length)
         scale=_rib_scale(f);rw=(foot_w*(1-u)+w*scale*u)*(1-q)+end_w*q;rh=(foot_h*(1-u)+h*scale*u)*(1-q)+end_h*q
-        pts=[c+xdir*(rw*math.cos(j*math.tau/24))+ndir*(rh*math.sin(j*math.tau/24)) for j in range(24)];pts.append(pts[0])
-        sections.append(P.Wire([g._smooth_edge(pts[j:j+7]) for j in range(0,24,6)]))
-    return P.makeLoft(sections,True,False)
+        sections.append(profile(c,xdir,ndir,rw,rh))
+    arch=P.makeLoft(sections,True,False)
+    # Remove any interpolation undershoot below the rail top from the arch
+    # itself; the only material entering the base is the fitted upright foot.
+    bb=arch.BoundBox
+    if bb.ZMin<land:
+        keep=g.box(bb.XMin-1,bb.YMin-1,land,bb.XMax-bb.XMin+2,bb.YMax-bb.YMin+2,max(.1,bb.ZMax-land+1))
+        arch=g.refined(arch.common(keep))
+    rib=g.fuse([foot,arch])
+    if not g._valid_solid(rib):raise ValueError('Twin-arch rib could not join its fitted foot.')
+    return rib
 
 
 def insertion_clearance(p):
@@ -186,17 +217,9 @@ def build(p):
     foundation=_base(p,paths)
     # The outer collar and curved supports are generated as native BReps.
     ring=_axis_cyl(p,rad,root,end-root)
-    ribs=[_rib(p,q,paths,root,end,bore,rad) for q in rear+front]
-    # The portions embedded below the top of the rail are only allowed
-    # inside the actual base. No loft tail may protrude past its underside
-    # or scalloped side wall. Preserve a positive overlap for the union.
-    land=seat(p)+p.canopy_tab_h
-    for i,rib in enumerate(ribs):
-        bb=rib.BoundBox
-        above=g.box(bb.XMin-1,bb.YMin-1,land-.015,bb.XMax-bb.XMin+2,bb.YMax-bb.YMin+2,max(.1,bb.ZMax-land+1))
-        buried=rib.common(foundation)
+    ribs=[_rib(p,q,paths,root,end,bore,rad,foundation) for q in rear+front]
+    for rib in ribs:
         if g._clash(rib,foundation)<.025:raise ValueError('Twin-arch rib does not have enough base overlap.')
-        ribs[i]=g.fuse([rib.common(above),buried])
     upper=g.fuse([ring]+ribs)
     # Clear body and nominal barrel first; final press fit is applied only at bearing.
     inserts=insertion_clearance(p)

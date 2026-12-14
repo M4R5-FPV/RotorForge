@@ -177,11 +177,12 @@ def motor_base(p,name,x,y,seat,height,r):
     """Stationary bearing hub and individual bolt lugs, not a circular plate."""
     _,P=g._api();hs=m.holes(p,name)
     if hs:
-        radius=max(p.motor_base_d/2,max(math.hypot(*pt) for pt in hs)+p.motor_hole*.65)
-        outline=m.pad_outline(p,name,'Lobed bolt pattern',radius)
+        outline=m.motor_base_outline(p,name)
         plate=g.prism([(x+u,y+v) for u,v in outline],seat,height)
         bores=[g.cylinder(x+dx,y+dy,seat-.01,p.motor_hole*.46,height+.02) for dx,dy in hs]
         return plate.cut(P.makeCompound(bores))
+    if p.motor_tabs:
+        return g.prism([(x+u,y+v) for u,v in m.motor_base_outline(p,name)],seat,height)
     return g.cylinder(x,y,seat,r*.72,height)
 
 
@@ -332,6 +333,12 @@ def build(p,drop=0,*,by_component=False,canopy_shape=None):
             shaft_end=bell_top+m.motor_shaft_height(p)
             cyl('WhoopMotorMetal',x,y,seat+foot_h,shaft,shaft_end-seat-foot_h)
             # Motor cables intentionally omitted from the presentation model.
+        elif p.motor_tabs:
+            # Even the simplified reference must expose the same stationary
+            # foot; a full cylinder starting at the seat obscures the tabs.
+            foot_h=m.motor_reference_dimensions(p)[1]
+            add('WhoopMotorMetal',motor_base(p,name,x,y,seat,foot_h,r))
+            cyl('WhoopMotors',x,y,seat+foot_h,r,max(.01,height-foot_h))
         else:cyl('WhoopMotors',x,y,seat,r,height)
         select("WhoopPropeller"+name,"WhoopPropellers",p.detail_props)
         if p.detail_props:
@@ -448,7 +455,7 @@ def build(p,drop=0,*,by_component=False,canopy_shape=None):
         for key,(x,y) in (m.top_fastener_posts(p) if m.top_fastening(p) else m.shared_fastener_posts(p)).items():
             z=m.battery_fastener_bottom(p,key,drop)
             end=p.post_h+p.aio_h if key in m.aio_posts(p) else p.post_h
-            if p.canopy_style!='None':
+            if key in m.canopy_mount_posts(p):
                 from . import canopy as c
                 end=c.seat(p)+p.canopy_tab_h
             rr=p.post_hole*.43;hh=min(.65,p.post_hole*.35)

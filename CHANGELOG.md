@@ -1,3 +1,85 @@
+## v1.2.35 — Clean three-point canopy base junctions
+
+- Integrate both direct rear camera-holder extensions into a continuous mounting crosspiece with a clean rear edge and relieved front span.
+- Use tapered mounting wings with rounded screw-eye transitions, eliminating isolated footprint tabs while retaining full extension contact and the existing mounting axes.
+- Keep the 2D canopy preview aligned with the revised foundation outline.
+
+## v1.2.34 — Direct rear camera-holder extensions
+
+- Replace the separate rear gussets and central rear foot of the three-point channel canopy with constant-section extensions of the rear hoop itself.
+- Trim the extensions to the mounting base underside and adapt the side-wing roots to the resulting landings. Preserve all three fastener axes, mounting spacers, front collar brace and camera/lens clearance checks. Update the canopy outline preview.
+
+## v1.2.33 — Refined three-point channel lens canopy
+
+- Replace polygonal canopy section contours with smooth closed spline sections and continuous channel rib and gusset lofts.
+- Rebuild the three mounting-arm transitions as narrow, directional gussets and remove the outward front extension from geometry and controls. Keep the three AIO mounting axes, hardware spacers and camera adjustments.
+- Trim gusset feet to their actual mounting foundation. Retain the camera, lens and fastener clearance checks; use validated conservative section lofts with a warning if the smooth build fails.
+
+## v1.2.32 — Three-point channel lens canopy
+
+- Add a native, adjustable three-point lens canopy with four open channel ribs, a sculpted rear hoop, lobed lens collar, tapered side mounting arms, and front mounting eye.
+- Preserve the front and two side AIO mounting axes while keeping the rear board fastener independent. Existing canopy styles retain four mounting seats.
+- Add independent channel width/depth and a 35-degree C03 dimension setup, alongside the existing camera, fit, lens, wall and mounting adjustments. Include the new geometry in the canopy preview, mass and normal assembly/export paths.
+
+## v1.2.30 — Fitted twin-arch canopy rib roots
+
+- Fit the front and rear rib feet to the actual curved mounting rail with a fully embedded planar root and an upright transition into the existing arch. Remove loft undershoot outside the rail and stabilize section orientation.
+- Preserve the twin-arch canopy style, camera collar and AIO mounting arrangement.
+
+## v1.2.29 — Independent corner and additional battery supports
+
+- Restore full-height corner roots matching the actual front/rear retaining bands; additional duct supports retain independent lower-rail roots.
+- Separate corner and additional duct landing height and thickness controls. Keep the landings below the top lip, with visible height limits.
+- Preserve fixed holder-side stations, direct embedded duct joints and bore protection.
+
+## v1.2.28 — Consistent direct battery-holder struts
+
+- Separate duct attachment elevation from strut thickness. All active supports share one landing height and a continuous lower-rail root, independent of retaining-bar positions.
+- Use level terminal sections and full-depth propeller-bore clearance tools for direct, box-free duct attachments. Preserve fixed holder-side centres and parallel plan widths.
+
+## v1.2.27 — Direct frame-ladder duct connections
+
+- Build the constant-width ladder struts directly into the actual duct wall, without separate external anchor blocks. Extend the terminal profile into the wall and protect the inner bore before union. Check positive-volume duct and holder-side overlap for each strut. Preserve the fixed holder-side stations, adjustable duct angles and attachment count.
+
+## v1.2.26 — Flush frame-ladder duct landings
+
+- Rebuild the frame-ladder battery-holder duct landing so the visible attachment stays flush with the duct wall instead of creating a separate box-like anchor block.
+- Preserve the embedded overlap inside the duct wall for strength and retain the existing holder-side attachment behaviour, angle controls and battery clearance.
+
+## v1.2.25 — Contour-fitting motor alignment tabs
+
+- Generate locating tabs from the stationary motor foot and configured screw-lug contour, with measured fit clearance, adjustable wall and angular span, and local full-thickness pad landings where needed. Keep the cable-facing gap, synchronize the 2D and hardware previews, and validate tab height against the stationary foot thickness. Existing frames without tabs are unchanged.
+
+## v1.2.24 — Fixed battery holder attachment stations
+
+- Lock each Frame ladder strut to its own nominal holder-side landing station, independent of duct angle and active attachment count. Preserve parallel-sided struts, the embedded rail overlap and shared 2D/CAD geometry; reject angles that cannot fit a fixed landing rather than shifting it along the rail.
+
+## v1.2.23 — Parallel battery struts and adjustable duct landings
+
+- Frame ladder battery-holder connections retain their selected perpendicular width between the duct and the tray, with a fully embedded rail landing and roof fitted to actual retaining uprights.
+- Add one to three attachment points per duct with independently adjustable angular offsets, mirrored across the four motors. Keep the original single attachment and zero offset as defaults. Update the plan preview, saved parameters and geometric validation; preserve battery clearance and motor-pad floor alignment.
+
+## v1.2.22 — Continuous Frame ladder transitions
+
+- Build each of the four Frame ladder anchors as a single ruled transition with a supported rail/upright cross-section and a rectangular duct-saddle end. Retain the full lower landing width and actual upper retaining-bar width, eliminating overlapping inclined ramps and redundant root trimming. Preserve the battery envelope, floor alignment, guard geometry and adjustment settings; update the plan preview.
+
+## v1.2.21 — Flush Frame ladder rail junctions
+
+- Rebuild all four Frame ladder transitions with rail-parallel, positively embedded root landings. Preserve the selected lower-anchor width within the available rail length, attach to the actual upper upright width when present, and verify the full buried overlap independently of duct-saddle contact. Keep the battery cavity, duct geometry, alignment plane and existing adjustments unchanged; update the 2D preview to follow the new root geometry.
+
+## v1.2.20 — Flush motor support roots and aligned holder floor
+
+- Construct straight motor-support roots with a planar buried landing within the pad thickness, preserving the selected duct-end section and motor seating / screw clearance. Avoid cylindrical trim notches at the exposed motor-pad junction.
+- Add optional Align holder floor with motor pads in the Whoop Editor Battery holder settings. Match the outside floor to the pad underside, move the battery fit envelope with it, preserve AIO mounting axes and reject incompatible clearance instead of automatically lowering the aligned holder. Existing designs keep their original positioning by default.
+
+## v1.2.19 — Straight motor supports
+
+- Add a Straight to duct motor-support attachment mode with direct, ruled pad-to-wall struts, adjustable landing height, width, thickness, taper and optional ribs. Support radial and angled-pair patterns and individual strut dimensions. Preserve existing curved and automatic lower-rim modes; bypass sweep, curved blends and automatic motor-strut routing only in the new mode. Include the straight geometry in previews, saved designs, clearance checks and exact printed mass calculations.
+
+## v1.2.18 — Adjustable top duct lip
+
+- Add an optional continuous exterior lip to the Whoop Editor under Guards, with independent radial extension, full-extension band thickness and underside taper height. Integrate the lip into the analytic revolved guard profile, preserving the propeller bore, guard height, existing rim reinforcement and disabled-state geometry. Include the lip in previews, saved designs, envelope clearance checks and exact printed mass calculations.
+
 ## v1.2.17 — Flush Frame ladder attachment roots
 
 - Trim only the excess portion of the four diagonal Frame ladder connections on the inboard side of the cage, using its actual rail and upright geometry as the boundary. Preserve the embedded overlap, exterior transition width, conformal duct landings and all other holder styles.
