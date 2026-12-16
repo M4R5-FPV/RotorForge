@@ -1,6 +1,6 @@
 """Three-point open lens cage; native, dimensioned cross-section lofts.
 
-The optical cage has concave channel ribs, a four-lobed front collar,
+The optical cage has solid rounded ribs, a four-lobed front collar,
 sculpted rectangular rear opening and a three-arm mounting foundation.
 All geometry is generated in camera / mounting coordinates, without a mesh.
 """
@@ -14,9 +14,15 @@ rear_inner = (5.5, 5.5266, 5.6078, 5.7475, 5.9532, 6.2364, 6.6148, 7.115, 7.7782
 front_outer = (7.5135, 6.9424, 5.8488, 5.7969, 5.7972, 5.7951, 5.7967, 5.7958, 5.7949, 5.797, 5.7948, 5.7944, 5.7977, 5.7943, 5.8723, 7.1683, 7.8603, 7.1684, 5.8724, 5.7937, 5.7977, 5.7944, 5.7952, 5.7972, 5.7949, 5.7961, 5.7969, 5.7951, 5.7973, 5.7971, 5.8488, 6.9424, 7.5136, 6.9593, 5.8516, 5.7981, 5.7993, 5.7973, 5.799, 5.7994, 5.7978, 5.7999, 5.7994, 5.7983, 5.8007, 5.7998, 5.8562, 6.983, 7.619, 6.983, 5.8564, 5.7995, 5.8008, 5.7983, 5.7995, 5.7999, 5.7979, 5.7995, 5.799, 5.7973, 5.7993, 5.7983, 5.8516, 6.9593)
 
 
+def _rear_depth(p):
+    # Keep the print-friendly hoop compact rather than multiplying the
+    # original thin axial thickness into a long rear overhang.
+    return max(2.4,2*p.canopy_strip_h)
+
+
 def _spec(p):
     fit=max(.03,p.canopy_fit);a=p.camera_w/2+fit;b=p.camera_h/2+fit
-    rear=-p.camera_d/2-max(.65,2.4*p.canopy_strip_h/.85)/2-fit-.06
+    rear=-p.camera_d/2-_rear_depth(p)/2-fit-.06
     length=min(p.canopy_ring_l,p.camera_lens_l-.30)
     if length<.4:raise ValueError('Lens projection is too short for the three-point collar.')
     # Collar sits partway along the barrel rather than at the camera shoulder.
@@ -35,18 +41,30 @@ def _wire(pts,smooth=True):
 
 
 def _radial(p,y,front,outer,rounding=1.):
-    a,b,rear,start,end,bore=_spec(p);w=p.canopy_wall/.8
+    a,b,rear,start,end,bore=_spec(p)
     values=[]
     for i in range(64):
         th=i*math.tau/64;u,v=math.cos(th),math.sin(th)
         if front:
             # A circular bore, with narrow sculpted shoulders at each rib.
-            r=bore+(front_outer[i]-5)*w*rounding if outer else bore
+            # Preserve the circular bore; retain smaller sculpted lobes
+            # without scaling their height along with the wall thickness.
+            delta=p.canopy_wall+max(0.,front_outer[i]-5-.8)*.55*rounding
+            r=bore+delta if outer else bore
             x,z=r*u,r*v
         else:
             r=rear_inner[i];x,z=r*u*a/5.5,r*v*b/7.15
             if outer:
-                delta=(rear_outer[i]-r)*w*rounding
+                # Increase radial stock at the corners, where a radial
+                # increment is not perpendicular to the rear hoop wall.
+                j=(i-1)%64;k=(i+1)%64
+                def inner_xy(n):
+                    t=n*math.tau/64;rr=rear_inner[n]
+                    return rr*math.cos(t)*a/5.5,rr*math.sin(t)*b/7.15
+                x0,z0=inner_xy(j);x1,z1=inner_xy(k)
+                tx,tz=x1-x0,z1-z0
+                projection=abs(u*tz-v*tx)/max(1e-9,math.hypot(tx,tz))
+                delta=p.canopy_wall/max(.6,projection)+max(0.,rear_outer[i]-r-.8)*.35*rounding
                 x+=delta*u;z+=delta*v
         values.append(point(p,x,y,z))
     return values
@@ -54,7 +72,7 @@ def _radial(p,y,front,outer,rounding=1.):
 
 def _rear_ring(p,smooth=True):
     V,P=g._api();a,b,rear,start,end,bore=_spec(p)
-    h=max(.65,2.4*p.canopy_strip_h/.85)
+    h=_rear_depth(p)
     # Three softly rounded axial stations preserve the sculpted outline.
     outer=P.makeLoft([_wire(_radial(p,rear+f*h,False,True,k),smooth) for f,k in ((-.5,.82),(-.32,1.),(.32,1.),(.5,.82))],True,True)
     inner=P.makeLoft([_wire(_radial(p,rear-h*.5-.15,False,False),smooth),_wire(_radial(p,rear+h*.5+.15,False,False),smooth)],True,True)
@@ -68,9 +86,9 @@ def _front_ring(p,smooth=True):
     return g.refined(outer.cut(_axis_cyl(p,bore,start-.15,h+.30)))
 
 
-# Cross section of the inward-facing channel: tangent, radial (inner=0).
-# The centre is hollow on the camera side and the outer back is rounded.
-_CHANNEL=((-1,.08),(-.88,0),(-.45,0),(-.34,.10),(-.29,.50),(-.18,.61),(0,.64),(.18,.61),(.29,.50),(.34,.10),(.45,0),(.88,0),(1,.08),(.98,.48),(.82,.77),(.48,.94),(0,1),(-.48,.94),(-.82,.77),(-.98,.48))
+# Solid, gently rounded section, with a broad flat camera-facing side.
+# Identical vertex count and ordering through all loft stations.
+_SOLID=((-1,.15),(-.98,.08),(-.91,.02),(-.8,0),(-.4,0),(0,0),(.4,0),(.8,0),(.91,.02),(.98,.08),(1,.15),(1,.48),(1,.78),(.95,.90),(.8,.98),(.4,1),(0,1),(-.4,1),(-.8,.98),(-.95,.90),(-1,.78),(-1,.48))
 
 
 def _rib_points(p,index):
@@ -79,21 +97,19 @@ def _rib_points(p,index):
     # ribs barely curve outwards in plan, then merge into the ring lobes.
     base=a if index in (0,2) else b
     width=p.canopy_tripod_rib_width;depth=p.canopy_tripod_rib_depth
-    front_extra=(front_outer[index*16]-5)*p.canopy_wall/.8
-    rear_extra=(rear_outer[index*16]-rear_inner[index*16])*p.canopy_wall/.8
     rows=[]
     tip=start+(end-start)*.42
     body_end=min(tip-.05,p.camera_d/2+max(.03,p.canopy_fit)+.15)
     stations=sorted(set([rear, rear+(body_end-rear)*.16,rear+(body_end-rear)*.50,body_end,body_end+(tip-body_end)*.50,tip]))
     for y in stations:
-        f=(y-rear)/(tip-rear)
         t=max(0.,min(1.,(y-body_end)/max(.05,tip-body_end)))
         t=t*t*(3-2*t)
         r=(base+.13)+(bore+.14-base-.13)*t
-        d=depth*(.90+.10*math.sin(math.pi*f))
-        if f==0:d=max(.45,min(d,rear_extra+.12))
-        if f==1:d=max(.45,min(d,front_extra+.12))
-        points=[point(p,u*(r+rr*d)-v*tt*width/2,y,v*(r+rr*d)+u*tt*width/2) for tt,rr in _CHANNEL]
+        # Keep full solid depth through both joints; the ring stock
+        # intersects the rib instead of tapering it to a thin tongue.
+        d=depth
+        section=_SOLID
+        points=[point(p,u*(r+rr*d)-v*tt*width/2,y,v*(r+rr*d)+u*tt*width/2) for tt,rr in section]
         rows.append(points)
     return rows
 
@@ -122,7 +138,7 @@ def _rear_extensions(p):
     Each section extends through the common mounting plane for exact trimming.
     """
     _,_,rear,*_=_spec(p)
-    h=max(.65,2.4*p.canopy_strip_h/.85)
+    h=_rear_depth(p)
     y=rear-h*.15
     outer=_radial(p,y,False,True,.97)
     inner=_radial(p,y,False,False)
@@ -205,7 +221,7 @@ def _foundation_outlines(p):
     w=p.canopy_rail;mounts=m.canopy_mount_posts(p)
     extensions=_rear_extensions(p);roots=[row[-1] for row in extensions]
     cx=(roots[0][0]+roots[1][0])/2;cy=(roots[0][1]+roots[1][1])/2
-    margin=min(.12,w*.08)
+    margin=min(.35,w*.12)
     central=[]
     for row in extensions:
         for x,y in row[-2]:central.extend(m._disc_points(x,y,margin,12))
@@ -266,7 +282,7 @@ def _front_support(p,q,width,length,smooth=True):
     access=max(m.aio_nut_radius(p)+.25,p.post_hole*.86+.22)
     if abs(mx-x)<access+width/2:
         by=min(y,my-access-length/2-.20)
-    stations=((0,1.,1.),(.12,.91,.85),(.32,.80,.71),(.65,.75,.66),(1,.82,.70))
+    stations=((0,1.,1.),(.12,1.,.95),(.32,.98,.90),(.65,.95,.85),(1,1.,.90))
     rows=[]
     for f,kw,kl in stations:
         t=f*f*(3-2*f);xx=bx+(x-bx)*t;yy=by+(y-by)*t
@@ -289,7 +305,7 @@ def _build(p,smooth):
     back,bottom,front=_base_targets(p);w=p.canopy_rail
     upper_parts=[_rear_ring(p,smooth),_front_ring(p,smooth),*_ribs(p,smooth)]
     upper_parts += _rear_continuations(p,smooth)
-    upper_parts.append(_front_support(p,front,w*.83,w*1.85,smooth))
+    upper_parts.append(_front_support(p,front,w,w*1.85,smooth))
     # Trim each positive-volume member independently, before the union.
     # This avoids fragile near-tangent cuts across the already fused cage.
     lo=seat(p);body_cut=insertion_clearance(p)[0]
@@ -342,6 +358,7 @@ def build(p):
     Both paths keep the same dimensions, three mounts, trimmed roots and
     clearance checks. No stale shape is returned when both attempts fail.
     """
+    p=m.tripod_printable_dimensions(p)
     try:
         return _build(p,True)
     except (ValueError,RuntimeError) as first:
@@ -358,6 +375,7 @@ def build(p):
 
 
 def layout(p):
+    p=m.tripod_printable_dimensions(p)
     a,b,rear,start,end,bore=_spec(p);paths=[]
     for y,front in ((rear,False),((start+end)/2,True)):
         for outer in (False,True):

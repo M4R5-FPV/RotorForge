@@ -1,3 +1,9 @@
+## v1.2.36 — More printable three-point canopy
+
+- Replace the thin channel ribs with solid rounded ribs and increase collar, rear hoop, mounting wing and front brace stock in the existing three-point canopy.
+- Apply nozzle/extrusion-based minimum dimensions automatically to this canopy, including loaded designs and reference dimensions; retain adjustable dimensions above the minimum and synchronize the editor controls.
+- Preserve camera fit, mounting axes, rear extensions and underside clearance. Other canopy generators are unchanged.
+
 ## v1.2.35 — Clean three-point canopy base junctions
 
 - Integrate both direct rear camera-holder extensions into a continuous mounting crosspiece with a clean rear edge and relieved front span.

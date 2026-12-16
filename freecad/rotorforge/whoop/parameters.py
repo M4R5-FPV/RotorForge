@@ -1,5 +1,5 @@
 """Pure metric parameter model. No dependency on FreeCAD or modular frames."""
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, asdict, replace
 import math, json
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -495,7 +495,7 @@ class Parameters:
         if data.get('camera_profile') in SCREWLESS_CAMERAS:
             data['canopy_truss_retention']=TRUSS_RETENTION[1]
         if 'canopy_strip_h' not in raw and 'canopy_rail' in raw:data['canopy_rail']=min(8,2*data['canopy_rail'])
-        return cls(**data)
+        return tripod_printable_dimensions(cls(**data))
 
 
 def new_frame_parameters():
@@ -2537,7 +2537,27 @@ def guard_relief_possible(p):
     return bool(rows) and all(remaining>=max(.8,2*p.extrusion)-1e-7 for _,_,remaining in rows)
 
 
+def tripod_printable_dimensions(p):
+    """Minimum printable stock for the existing three-point canopy only."""
+    if p.canopy_style!=TRIPOD_CANOPY:return p
+    line=max(p.nozzle,p.extrusion)
+    if not math.isfinite(line) or line<=0 or line>1.5:return p
+    def up(v):return math.ceil(v*10-1e-8)/10
+    wall=up(max(1.2,2*line+.15))
+    dimensions=dict(
+                   canopy_wall=max(p.canopy_wall,wall),
+                   canopy_rail=max(p.canopy_rail,up(max(2.6,3*line))),
+                   canopy_strip_h=max(p.canopy_strip_h,up(max(1.1,1.5*line))),
+                   canopy_tab_h=max(p.canopy_tab_h,up(max(1.4,2*line))),
+                   canopy_tab_d=max(p.canopy_tab_d,up(p.post_hole+2*wall)),
+                   canopy_tripod_rib_width=max(p.canopy_tripod_rib_width,up(max(2.6,3*line))),
+                   canopy_tripod_rib_depth=max(p.canopy_tripod_rib_depth,wall),
+                   canopy_ring_l=max(p.canopy_ring_l,min(up(max(2.2,3*line)),max(.4,p.camera_lens_l-.30))))
+    return p if all(getattr(p,k)==v for k,v in dimensions.items()) else replace(p,**dimensions)
+
+
 def validate(p):
+    p=tripod_printable_dimensions(p)
     scope=_evaluation.get()
     if scope is None or scope[0] is not p:
         errors,warnings=_validation_result(p)
@@ -2645,6 +2665,9 @@ def _validation_result(p):
         if lens_retention(p) and not -.5<=p.canopy_lens_fit<=.5:errors.append('Lens press-fit diameter adjustment must be between -0.5 and +0.5 mm.')
         if p.canopy_style==ARCH_CANOPY and not (.8<=p.canopy_arch_width<=8 and .6<=p.canopy_arch_depth<=5 and 0<=p.canopy_arch_curve<=1 and 0<=p.canopy_arch_base_curve<=1 and 0<=p.canopy_arch_split<=3):errors.append('Invalid twin-arch canopy dimensions.')
         if p.canopy_style==TRIPOD_CANOPY and not (.8<=p.canopy_tripod_rib_width<=5 and .6<=p.canopy_tripod_rib_depth<=5):errors.append('Invalid three-point cage rib dimensions.')
+        if p.canopy_style==TRIPOD_CANOPY:
+            warnings.append('Three-point canopy uses solid ribs and minimum structural dimensions based on the configured nozzle/extrusion width. Inspect the sliced paths and check the longer shared screws if needed.')
+
         if p.canopy_truss_retention not in TRUSS_RETENTION:errors.append('Unknown camera retention method.')
         if (lens_retention(p) or p.canopy_style==TRUSS_CANOPY) and not .4<=p.canopy_ring_l<=15:errors.append('Invalid lens collar length.')
         if camera_side_fastening(p) and not (.8<=p.camera_side_hole<=4 and abs(p.camera_side_y)+p.camera_side_hole/2+.1<=p.camera_d/2 and abs(p.camera_side_z)+p.camera_side_hole/2+.1<=p.camera_h/2):errors.append('Side screw axis must fit inside the camera body. Adjust the side screw diameter or local offsets.')

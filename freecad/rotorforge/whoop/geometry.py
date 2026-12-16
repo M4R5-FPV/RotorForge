@@ -1165,6 +1165,7 @@ class FrameCache:
 
 
 def build_assembly(p,frame_cache=None):
+    p=model.tripod_printable_dimensions(p)
     token=_shape_checks.set(OrderedDict())
     try:
         with model.evaluation_scope(p):
