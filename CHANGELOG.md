@@ -1,3 +1,15 @@
+## v1.2.39 — Lower-rim anchored wall inclination
+
+- Show the actual inclined duct silhouette and fixed lower-rim outlines in the Guards preview; display lower/upper bore diameters and swept propeller-plane clearance.
+- Validate inclined ducts at the actual propeller disc height rather than rejecting a narrower mouth outside the swept plane. Retain radial clearance, positive bore radius and neighbouring-duct envelope checks; warn about propeller installation and small clearances.
+- Keep frame-ladder holder-side stations fixed when the wall inclination changes.
+
+## v1.2.38 — Duct wall inclination
+
+- Add an adjustable duct wall inclination parameter in the Whoop Editor. This changes the angle of the duct walls themselves while keeping the duct centred on the motor and the lower opening fixed.
+- Positive inclination widens the top opening; negative inclination narrows it. The nominal duct wall thickness remains constant while existing flares, reinforced rims and top duct lip continue to follow the inclined wall.
+- Guard validation and propeller-clearance checks now use the actual full wall profile across the duct height.
+
 ## v1.2.36 — More printable three-point canopy
 
 - Replace the thin channel ribs with solid rounded ribs and increase collar, rear hoop, mounting wing and front brace stock in the existing three-point canopy.

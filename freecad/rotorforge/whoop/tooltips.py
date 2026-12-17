@@ -15,6 +15,7 @@ FIELD_TIPS = {
     'clearance': 'Radial gap between the nominal propeller tip and the guard throat. Allow for propeller flex and printing tolerances.',
     'wall': 'Radial thickness of the propeller guard wall. Increasing it adds material and weight.',
     'guard_height': 'Vertical height of the guard from its base to its upper edge.',
+    'guard_wall_tilt': 'Inclination of the duct wall itself, in degrees from vertical. Positive values widen the top opening and negative values narrow it. The lower opening stays fixed and radial wall thickness remains constant. Dashed lower-rim outlines in the Guards preview show the fixed datum. Actual propeller-plane clearance and adjacent duct spacing limit the usable angle.',
     'guard_z': 'Vertical datum of the lower guard edge, before any optional guard lift.',
     'guard_lift': 'Raises the guard above its base datum in non-flat structural profiles.',
     'inlet_flare': 'Upper opening radial change. Positive widens the opening; negative narrows it. Tapers over the upper quarter of the guard, retaining the base radial wall thickness. Independent of rim reinforcement.',

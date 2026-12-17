@@ -156,6 +156,7 @@ class Parameters:
     clearance: float=1.0
     wall: float=0.8
     guard_height: float=6
+    guard_wall_tilt: float=0  # wall inclination from vertical; bottom opening stays fixed
     guard_z: float=0
     inlet_flare: float=0
     outlet_flare: float=0
@@ -1728,6 +1729,7 @@ def guard_profile(p):
     # of the reinforcement height and of motor/bridge attachment settings.
     # A quarter-height taper avoids the former very short lower flare lip.
     span=p.guard_height*.25
+    tilt=math.tan(math.radians(p.guard_wall_tilt))
     low_end=lo+span;upper_start=hi-span
     lower_h=min(p.guard_height,max(0.,p.lower_rim_height)) if p.lower_rim_extra>0 else 0.
     upper_h=min(p.guard_height,max(0.,p.upper_rim_height)) if p.upper_rim_extra>0 else 0.
@@ -1745,6 +1747,9 @@ def guard_profile(p):
         if z<low_end:return p.outlet_flare*(low_end-z)/span
         if z>upper_start:return p.inlet_flare*(z-upper_start)/span
         return 0.
+    def wall_tilt(z):
+        # Explicit lower-rim datum: neither rim diameter nor axis is translated.
+        return tilt*(z-lo)
     def extra(z):
         lower=p.lower_rim_extra*max(0.,1-(z-lo)/lower_h) if lower_h>0 else 0.
         upper=p.upper_rim_extra*max(0.,1-(hi-z)/upper_h) if upper_h>0 else 0.
@@ -1759,11 +1764,26 @@ def guard_profile(p):
     zs=[]
     for z in sorted(stations):
         if not zs or z-zs[-1]>1e-8:zs.append(z)
-    return [(z,ir+flare(z),ir+flare(z)+p.wall+extra(z)+lip_extra(z)) for z in zs]
+    return [(z,ir+wall_tilt(z)+flare(z),ir+wall_tilt(z)+flare(z)+p.wall+extra(z)+lip_extra(z)) for z in zs]
 
 
 def guard_outer_radius(p):
     return max(ro for _,_,ro in guard_profile(p))
+
+
+def guard_radius_range(p,z0,z1):
+    """Extrema of the actual piecewise-linear profile over a Z interval."""
+    lo,hi=sorted((z0,z1))
+    rows=[guard_radii_at(p,lo),guard_radii_at(p,hi)]
+    rows.extend((ri,ro) for z,ri,ro in guard_profile(p) if lo<z<hi)
+    return min(ri for ri,_ in rows),max(ro for _,ro in rows)
+
+
+def propeller_guard_clearance(p):
+    # The exact assembly uses a 0.2 mm swept disc centred on design prop_z.
+    # Keep a radial safety margin; the upper/lower mouth need not fit the
+    # entire prop diameter when it is outside this swept height.
+    return guard_radius_range(p,p.prop_z-.1,p.prop_z+.1)[0]-p.prop/2
 
 
 def guard_attachment_radius(p,z,height):
@@ -2045,7 +2065,9 @@ def frame_ladder_anchors(p):
     # Fixed holder stations must not move when changing landing height or thickness.
     ref_z=guard_bottom(p)+min(.12,p.guard_height*.04)
     ref_h=min(2.4,p.guard_height-2*(ref_z-guard_bottom(p)))
-    _,ro=guard_radii_at(p,ref_z+ref_h/2)
+    # Derive holder roots from the untilted reference, not the adjustable wall.
+    reference=replace(p,guard_wall_tilt=0) if p.guard_wall_tilt else p
+    _,ro=guard_radii_at(reference,ref_z+ref_h/2)
     radius=ro+frame_ladder_anchor_depth(p)*.45
     # Keep the original radius for the fixed holder-side reference stations.
     # Aim the actual duct endpoint at the selected angle inside the real wall.
@@ -2572,6 +2594,7 @@ def validate(p):
 def _validation_result(p):
     errors=[];warnings=[]
     if not (0<=p.aio_guard_clearance_xy<=3 and 0<=p.aio_guard_clearance_z<=3):errors.append('AIO guard clearances must be 0–3 mm.')
+    if not -20<=p.guard_wall_tilt<=20:errors.append('Duct wall inclination must be between -20 and 20 degrees.')
     if p.top_lip_enabled:
         if not (.1<=p.top_lip_extension<=5 and .1<=p.top_lip_thickness<=10 and .1<=p.top_lip_taper<=15):
             errors.append('Top duct lip: extension must be 0.1–5 mm, thickness 0.1–10 mm and underside taper 0.1–15 mm.')
@@ -2692,8 +2715,18 @@ def _validation_result(p):
         if top+motor_shaft_height(p)<actual+p.prop_hub_h/2-.05:
             warnings.append('Motor shaft does not reach the full seated propeller hub. Adjust shaft height or hub height; references are not stretched.')
     if errors:return errors,warnings
-    ir=inner_radius(p);ro=guard_outer_radius(p)
-    if ir+min(0,p.inlet_flare,p.outlet_flare)<p.prop/2+.1: errors.append('Guard profile intrudes into propeller clearance.')
+    profile=guard_profile(p)
+    ir=min(ri for _,ri,_ in profile);ro=max(r for _,_,r in profile)
+    if p.guard_wall_tilt:
+        radial_gap=propeller_guard_clearance(p)
+        if radial_gap<.1-1e-8:
+            errors.append(f'Duct wall at propeller height leaves {radial_gap:.2f} mm radial clearance; at least 0.10 mm is required. Increase lower opening clearance, reduce inward inclination or lower the propeller plane.')
+        elif radial_gap<.8:
+            warnings.append(f'Duct wall at propeller height: only {radial_gap:.2f} mm radial clearance. Allow for prop flex and printing tolerances.')
+        if ir<p.prop/2+.1 and radial_gap>=.1-1e-8:
+            warnings.append('A duct opening away from the propeller plane is narrower than the propeller fit envelope. Verify installation/removal, blade flex and axial clearance before flight.')
+        if ir<=0:errors.append('Duct inclination closes the bore; reduce inward inclination.')
+    elif ir<p.prop/2+.1: errors.append('Guard profile intrudes into propeller clearance.')
     lo=guard_bottom(p);hi=lo+p.guard_height
     if p.top_lip_enabled:
         lip_start=hi-p.top_lip_thickness-p.top_lip_taper
@@ -2716,9 +2749,12 @@ def _validation_result(p):
     if upper_h+lower_h>p.guard_height+1e-8: errors.append('Active upper and lower rim reinforcement heights exceed the guard height.')
     ms=list(motors(p).values());gap=min(math.dist(a,b) for i,a in enumerate(ms) for b in ms[i+1:])
     if gap<2*ro+.05:
-        if p.top_lip_enabled:errors.append('Guard outer envelopes overlap (including the top duct lip); increase motor spacing or reduce the lip extension or guard diameter.')
+        if p.guard_wall_tilt:
+            errors.append(f'Inclined duct outer envelopes need {2*ro+.05:.2f} mm motor spacing; available {gap:.2f} mm. Reduce outward inclination, lip/flare or increase spacing.')
+        elif p.top_lip_enabled:errors.append('Guard outer envelopes overlap (including the top duct lip); increase motor spacing or reduce the lip extension or guard diameter.')
         else:errors.append('Guard outer envelopes overlap; increase motor spacing or reduce guard diameter.')
-    if p.motor_pad_d/2>=ir: errors.append('Motor pad is larger than guard opening.')
+    pad_ir=guard_radius_range(p,pad_bottom(p),pad_bottom(p)+p.motor_pad_h)[0] if p.guard_wall_tilt else ir
+    if p.motor_pad_d/2>=pad_ir: errors.append('Motor pad is larger than guard opening.')
     for x,y in holes(p):
         if math.hypot(x,y)+p.motor_hole/2+.15>p.motor_pad_d/2: errors.append('Motor holes extend outside pad. Increase pad diameter or reduce pattern.');break
         if p.motor_bore and math.hypot(x,y)<(p.motor_bore+p.motor_hole)/2+.15: errors.append('Motor screw holes intersect centre bore.');break
@@ -2753,7 +2789,8 @@ def _validation_result(p):
             try:
                 for motor,(x,y) in motors(p).items():
                     for pts in motor_tab_polygons(p,motor)+motor_tab_foundations(p,motor):
-                        if any(math.hypot(u-x,v-y)>=ir-.05 for u,v in pts):
+                        tab_ir=guard_radius_range(p,pad_bottom(p),pad_bottom(p)+p.motor_pad_h+p.motor_tab_h)[0] if p.guard_wall_tilt else ir
+                        if any(math.hypot(u-x,v-y)>=tab_ir-.05 for u,v in pts):
                             raise ValueError('Alignment tabs or their pad landings reach the guard.')
             except ValueError as exc:errors.append(str(exc))
         if p.motor_tab_h>motor_reference_dimensions(p)[1]+1e-8:
@@ -2766,7 +2803,8 @@ def _validation_result(p):
         for x,y in holes(p):
             rr=math.hypot(x,y)
             if rr-p.motor_head_d/2-p.motor_foot_wall>=p.motor_pad_d/2-.1:errors.append('Screw protection must overlap the motor pad.');break
-            if rr+p.motor_head_d/2+p.motor_foot_wall>=ir:errors.append('Screw protection reaches the guard.');break
+            foot_ir=guard_radius_range(p,pad_bottom(p)-p.motor_foot_h,pad_bottom(p))[0] if p.guard_wall_tilt else ir
+            if rr+p.motor_head_d/2+p.motor_foot_wall>=foot_ir:errors.append('Screw protection reaches the guard.');break
         warnings.append('Screw protection: size head diameter and height for the actual screws and driver; inspect underside printability.')
     if p.post_d<p.post_hole+.4:errors.append('AIO posts need more material around the screw hole.')
     # Link height is independent of post height. Actual AIO intersection is
