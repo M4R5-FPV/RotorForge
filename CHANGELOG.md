@@ -1,3 +1,69 @@
+## v1.2.51 — Suspended ladder landing and offset fix
+
+- Keep upper crossbars within the side rails so the corner connectors retain their full attachment area. Restore outward travel on the elevated end shelves.
+
+- At zero outward offset, align the battery-facing bottom edge of each innermost Suspended ladder upper crossbar to the actual descending side-rail silhouette.
+- Fill the inside stair corners with tangent Bézier transitions: a longer curved upper underside and a compact lower inside fillet. Preserve the outer profile, crossbar positions and duct landing geometry.
+- Cut only the inward portion to follow the exact rounded/arched side-rail profile, retaining the rectangular flat stock on the raised shelf, independently selected height and outward travel. Do not move the rails or duct connections.
+
+## v1.2.49 — Reinforced Suspended ladder corner arches
+
+- Reinforce the main duct-to-holder corner above its original curved path with a continuous rounded arch merging into the descending side rail, without adding separate tabs or widening the rails.
+- Preserve the original lower faces, crossbar dimensions, duct attachment angles and landing height/thickness. Keep new reinforcement clear of the battery, duct bore and AIO board.
+- Keep upper crossbars based on flat stock with independent height control. Add an outward offset from the standard downward-bend alignment, limited by the rail ends and neighbouring bars.
+
+## v1.2.48 — Suspended ladder upper crossbar junction
+
+- Extend the innermost upper crossbar on each raised step into the downward rounded bend, following the lower crossbar junction treatment.
+- Retain the selected upper crossbar width and flat battery-facing surface, original rail profile, duct landing stations, and additional outer bars.
+- Make Upper crossbar height fully independent of Side rail height, and import previous automatic-height settings as the saved effective height.
+
+## v1.2.47 — Suspended ladder lower junction and side rail height
+
+- Start the lower end crossbars at the rounded foot of each stair, following the outside rail curve while preserving the selected crossbar width and battery-contact plane.
+- Expose Side rail height next to holder wall thickness. Adjust the whole rail section, including the horizontal parts, rounded bends and upright portions, separately from explicit crossbar heights.
+- Preserve the duct attachment settings, battery fit and other holder styles.
+
+## v1.2.46 — Independent Suspended ladder crossbar dimensions
+
+- Independently adjust the upper and lower transverse crossbar heights, with a separate wall-thickness matching option for the lower bars.
+- Automatically increase the lower step inset when wider or extra crossbars need more room for the rounded rises. Show the effective inset and retain the full requested crossbar widths and an open floor gap.
+- Preserve the battery cavity, optional motor-pad floor alignment, fixed duct landing heights and clearance checks when changing crossbar thickness.
+
+## v1.2.45 — Continuous Suspended ladder rail transitions
+
+- Form the two side rises from constant-thickness rounded bends between the lower and upper crossbar landings.
+- Continue each main duct attachment from the longitudinal end face of its upper rail, with a continuous width-matched turn, flush crossbar landing and level, bore-trimmed duct terminal.
+- Retain the independent duct angles and landing heights, optional lower-rail duct supports and AIO connections. Validate available room for the rounded rises and turns.
+
+## v1.2.44 — Stepped Suspended ladder
+
+- Shape the Suspended ladder side rails as two mirrored steps with raised end portions and a connected lower middle rail. Separate flat lower crossbars and upper end crossbars define the battery opening.
+- Keep the centre open at the upper level; corner duct supports meet the upper end steps, and optional additional supports join the lower rails with independent duct landings.
+- Retain the existing holder style selection and adjustable step inset, rail thickness, crossbar dimensions, battery fit and clearance checks.
+
+## v1.2.43 — Suspended ladder LiPo holder
+
+- Add a fifth holder style, Suspended ladder, with adjustable upper and lower retaining crossbars.
+- Adjust rail and lower crossbar dimensions, upper bars, battery fit and duct attachment angles, heights and thicknesses. Retain the existing Frame ladder and all other holder styles.
+- Integrate the new holder into the duct walls with bore trimming, fixed rail-side roots, optional AIO connections and single-solid clearance validation.
+
+## v1.2.42 — Full-height motor support landings
+
+- Match the motor-side support and root fillet height to the motor pad's complete thickness for all motor pad outlines, not only round pads.
+- Preserve a flat landing through the protected motor seating envelope, then transition to the selected support profile and duct-end dimensions. Apply to straight, lower-rim and exterior wall supports in radial and angled-pair arrangements.
+- Show the full-height landing in the side preview while preserving motor seating, fastener and propeller clearance checks.
+
+## v1.2.41 — Lightweight structural link clearance
+
+- Allow shorter exterior structural links where the bore trim separates a redundant cap fragment fully enclosed by the intact duct wall. Retain the actual connected strut and all material outside the wall.
+- Preserve the exact duct profile, link height, width, bend, and original clearance and single-solid checks; genuinely disconnected links remain errors.
+
+## v1.2.40 — Unique Whoop export folders
+
+- Use the same timestamped project folder naming as the Modular Frame Editor for Whoop exports, including numbered suffixes for same-second exports.
+- Reuse the shared folder allocator in both frame exporters so existing exports are never overwritten.
+
 ## v1.2.39 — Lower-rim anchored wall inclination
 
 - Show the actual inclined duct silhouette and fixed lower-rim outlines in the Guards preview; display lower/upper bore diameters and swept propeller-plane clearance.

@@ -124,7 +124,7 @@ def _battery_holder_cavity(p,drop=0.):
     band=model.battery_band_width(p)
     y0=min(lo-band/2,p.battery_y-p.battery_l/2-p.battery_clearance)
     y1=max(hi+band/2,p.battery_y+p.battery_l/2+p.battery_clearance)
-    floor=model.battery_floor(p)+p.battery_wall-drop
+    floor=model.battery_floor(p)+model.battery_floor_thickness(p)-drop
     top=max(0.,model.battery_top(p)+p.battery_clearance) if p.battery_align_motor_pads else 0.
     return box(-a,y0,floor,2*a,y1-y0,top-drop-floor)
 
@@ -221,7 +221,7 @@ def _ladder_bore_shields(p,floor):
     margin=min(.16,p.wall*.30)
     lo,ri0,_=profile[0];hi,ri1,_=profile[-1]
     bottom=min(floor,lo)-.1
-    top=max(hi,model.battery_top(p)+p.battery_clearance+p.battery_wall,floor+p.battery_wall+p.battery_frame_lip)+.1
+    top=max(hi,model.battery_top(p)+p.battery_clearance+p.battery_wall,floor+p.battery_wall+p.battery_frame_lip,model.ladder_root_z(p)+max(p.battery_suspended_rail_h,model.suspended_upper_thickness(p)) if model.suspended_battery_holder(p) else floor)+.1
     # Below the lower rim reserve the entire lower opening, rather than
     # allowing an exposed terminal tip to enter the projected prop space.
     rows=[(bottom,ri0+margin)]+[(z,ri+margin) for z,ri,_ in profile]+[(top,ri1+margin)]
@@ -237,16 +237,118 @@ def _frame_ladder(p,drop=0.,body=None):
     a=p.battery_w/2+p.battery_clearance;t=p.battery_wall
     lo,hi=model.battery_stations(p);b=model.battery_band_width(p)
     floor=model.battery_floor(p)-drop
-    rail_h=t+p.battery_frame_lip
-    parts=[box(x,lo-b/2,floor,t,hi-lo+b,rail_h) for x in (-a-t,a)]
-    parts.extend(box(-a-t,y-w/2,floor,2*(a+t),w,t) for y,w in model.battery_retaining_bands(p))
-    # Upper bars are above the full fit envelope, not in the battery channel.
-    # Their short side uprights overlap the lower rails over their full width.
     roof=model.battery_top(p)-drop+p.battery_clearance
-    for y,w in model.frame_ladder_top_bars(p):
-        parts.append(box(-a-t,y-w/2,roof,2*(a+t),w,t))
-        for x in (-a-t,a):
-            parts.append(box(x,y-w/2,floor,t,w,roof+t-floor))
+    floor_h=model.battery_floor_thickness(p)
+    anchors=model.frame_ladder_anchors(p)
+    corner_plans={}
+    arch_clearance=None
+    if model.suspended_battery_holder(p):
+        # Each side is one continuous stepped strip; upper material exists
+        # only at the two ends. Lower bars have a flat battery-contact face.
+        rail_h=p.battery_suspended_rail_h
+        V,P=_api()
+        profile=model.suspended_step_profile(p,drop)
+        parts=[]
+        low=p.post_h-.04
+        high=max(p.guard_height+model.guard_bottom(p),roof+max(rail_h,model.suspended_upper_thickness(p)),p.post_h+p.aio_h)+1.
+        arch_clearance=prism(model.board_corners(p,.02),low,high-low)
+        outer_ends={'L':{},'R':{}}
+        for key,start,end,z,h,slot in anchors:
+            if slot:continue
+            original,embed=model.suspended_corner_sections(p,key,start,end,z,h,drop)
+            rows,shelf_rows=model.suspended_corner_arch(p,key,original,drop)
+            corner_plans[key]=(original,rows,embed)
+            if shelf_rows:
+                outer_ends[key[-1]][1 if key.startswith('F') else -1]=[(row[2][1],row[2][2]) for row in shelf_rows]
+        def profile_face(segments,x):
+            edges=[]
+            for seg in segments:
+                pts=[V(x,y,z) for y,z in seg]
+                if len(pts)==4:
+                    curve=P.BezierCurve()
+                    curve.setPoles(pts)
+                    edges.append(curve.toShape())
+                elif len(pts)>4:
+                    curve=P.BSplineCurve()
+                    curve.interpolate(pts)
+                    edges.append(curve.toShape())
+                else:
+                    edges.append(P.Arc(*pts).toShape() if len(pts)==3 else P.makeLine(*pts))
+            return P.Face(P.Wire(edges))
+        def extrude_profile(segments,x,width):
+            return profile_face(segments,x).extrude(V(width,0,0))
+        masks=[]
+        for side,x in (('L',-a-t),('R',a)):
+            ends=outer_ends[side]
+            rail_profile=model.suspended_step_profile(p,drop,ends) if ends else profile
+            original_rail=extrude_profile(profile,x,t)
+            rail=extrude_profile(rail_profile,x,t) if ends else original_rail
+            # Project both exact side-rail silhouettes onto a common
+            # transverse plane for alignment and edge-only trimming.
+            masks.append(profile_face(rail_profile,-a-t))
+            if ends and _clash(rail,arch_clearance)>1e-7 and _clash(original_rail,arch_clearance)<=1e-7:
+                rail=refined(rail.cut(arch_clearance))
+            if not _valid_solid(rail):raise ValueError('Suspended ladder reinforced side rail is invalid.')
+            parts.append(rail)
+        # The lower rungs start in the bottom bend and share its exact
+        # outside curve. No extra block, sharp lip or battery intrusion.
+        parts.extend(extrude_profile(model.suspended_lower_bar_profile(p,y,w,drop),
+                                     -a-t,2*(a+t))
+                     for y,w in model.battery_retaining_bands(p))
+        # Locate zero offset from the intersection of the actual
+        # reinforced rail silhouette at the bar's battery-facing plane,
+        # not from a guessed fraction of its radius or the stock height.
+        xx=-a-t; span=2*(a+t)
+        reaches={}
+        if p.battery_frame_top_count:
+            for f in (-1,1):
+                line=P.makeLine(V(xx,p.battery_y,roof),V(xx,model.suspended_end_face(p,f)+f,roof))
+                limits=[]
+                for mask in masks:
+                    sec=mask.common(line)
+                    if sec.isNull() or not sec.Edges:
+                        raise ValueError('Upper crossbar could not find a side rail at the battery-facing height.')
+                    bb=sec.BoundBox
+                    inner=bb.YMin if f>0 else bb.YMax
+                    limits.append(f*(model.suspended_end_inner(p,f)-inner))
+                reaches[f]=min(limits)
+        top=roof+model.suspended_upper_thickness(p)
+        def rect_face(y0,y1,z0,z1):
+            pts=[(y0,z0),(y1,z0),(y1,z1),(y0,z1),(y0,z0)]
+            return profile_face(list(zip(pts,pts[1:])),xx)
+        for y,w in model.frame_ladder_top_bars(p,reaches):
+            f=1 if y>p.battery_y else -1
+            upper=model.suspended_end_inner(p,f)
+            y0,y1=y-w/2,y+w/2
+            stock=profile_face(model.suspended_upper_bar_profile(p,y,w,drop),xx)
+            # Retain the full flat stock on the shelf. Only the portion
+            # projecting inward into the descending rail is cut to its
+            # exact envelope. This leaves the requested flat top where
+            # supported and removes the protruding square inner corner.
+            inward=f*(y-f*w/2-upper)<-1e-7
+            if inward:
+                # Build a planar cutting mask that is unlimited above the
+                # flat shelf; the actual rail profile governs the bend.
+                out_edge=model.suspended_end_face(p,f)+f
+                shelf=rect_face(min(upper,out_edge),max(upper,out_edge),roof,top)
+                for mask in masks:
+                    allowed=mask.fuse(shelf)
+                    stock=stock.common(allowed)
+                if stock.isNull() or not stock.Faces or stock.Area<=1e-8:
+                    raise ValueError('Upper crossbar has no remaining section after matching the descending rail.')
+                stock=refined(stock)
+            for face in stock.Faces:
+                parts.append(face.extrude(V(span,0,0)))
+    else:
+        rail_h=t+p.battery_frame_lip
+        parts=[box(x,lo-b/2,floor,t,hi-lo+b,rail_h) for x in (-a-t,a)]
+        parts.extend(box(-a-t,y-w/2,floor,2*(a+t),w,t) for y,w in model.battery_retaining_bands(p))
+        # Upper bars are above the full fit envelope, not in the battery channel.
+        # Their short side uprights overlap the lower rails over their full width.
+        for y,w in model.frame_ladder_top_bars(p):
+            parts.append(box(-a-t,y-w/2,roof,2*(a+t),w,t))
+            for x in (-a-t,a):
+                parts.append(box(x,y-w/2,floor,t,w,roof+t-floor))
     # Each constant-width ramp extends directly into its duct wall.
     # Protect the inner surface, not the exterior: a positive-volume
     # overlap with the actual wall is necessary for the final union.
@@ -254,16 +356,48 @@ def _frame_ladder(p,drop=0.,body=None):
     parts=[cage]
     shields=_ladder_bore_shields(p,floor)
     guards={key:relieve_guard(p,guard(p,*xy)) for key,xy in model.motors(p).items()}
-    for key,start,end,z,h,slot in model.frame_ladder_anchors(p):
-        root,outer,normal,bands=model.frame_ladder_transition(p,key,start,end,slot)
-        approach,buried=model.frame_ladder_terminal(p,key,start,end,z,h,floor,slot)
-        width=model.frame_ladder_width(p,key,start,end,slot)
-        ramp=_ladder_ramp(root,outer,bands,approach,buried,floor,z,h,width,normal)
+    for key,start,end,z,h,slot in anchors:
+        if model.suspended_battery_holder(p) and slot==0:
+            original,rows,embed=corner_plans[key]
+            V,P=_api()
+            def wire(row):
+                pts=[V(*q) for q in row]
+                return P.makePolygon(pts+[pts[0]])
+            def smooth_sections(sections):
+                try:
+                    solid=P.makeLoft([wire(row) for row in sections],True,False)
+                except Exception:
+                    solid=None
+                return solid if solid is not None and _valid_solid(solid) else _ordered_support_loft(sections)
+            def corner_ramp(sections):
+                wires=[wire(row) for row in sections]
+                bend=smooth_sections(sections[1:-1])
+                return fuse([P.makeLoft(wires[:2],True,True),bend,P.makeLoft(wires[-2:],True,True)])
+            ramp=corner_ramp(rows)
+            # If a raised arch approaches the AIO, remove only newly-added
+            # material in its clearance volume. Preserve the original
+            # root, bottom, terminal and any already-valid user setting.
+            def clip_added(solid,base):
+                if _clash(solid,arch_clearance)<=1e-7:return solid
+                trimmed=refined(solid.cut(arch_clearance))
+                # Each surviving reinforcing volume must have a positive
+                # landing inside the original material.
+                kept=[q for q in trimmed.Solids if _clash(q,base)>1e-7]
+                return fuse([base]+kept)
+            if _clash(ramp,arch_clearance)>1e-7:
+                ramp=clip_added(ramp,corner_ramp(original))
+            expected=embed*t*p.battery_suspended_rail_h
+        else:
+            root,outer,normal,bands=model.frame_ladder_transition(p,key,start,end,slot)
+            root_z=model.ladder_root_z(p,slot)-drop
+            approach,buried=model.frame_ladder_terminal(p,key,start,end,z,h,root_z,slot)
+            width=model.frame_ladder_width(p,key,start,end,slot)
+            ramp=_ladder_ramp(root,outer,bands,approach,buried,root_z,z,h,width,normal)
+            area=sum((r-l)*height for l,r,_,_,height in bands)
+            expected=abs(outer-root)*area
         ramp=_clip_to_guard_shields(ramp,shields,f'Frame ladder {key} direct transition')
         # The root is constructed entirely inside the rail/upright outline.
         # Verify the full cross-section, without trimming an already valid root.
-        area=sum((r-l)*height for l,r,_,_,height in bands)
-        expected=abs(outer-root)*area
         if _clash(ramp,cage)<expected*.98:
             raise ValueError(f'Frame ladder {key} transition loses its full rail landing. Adjust anchor width or rung spacing.')
         contact=ramp.common(guards[key])
@@ -279,14 +413,25 @@ def _frame_ladder(p,drop=0.,body=None):
         # crossing toward the AIO axis above the battery envelope.
         parts.append(prism(model.beam_polygon(aa,bb,width,width),web_z,p.battery_tab_h))
         x,y=bb
-        parts.append(box(x-t/2,y-t/2,floor,t,t,flange-floor))
+        if model.suspended_battery_holder(p):
+            # Optional AIO links join whichever level their rail station
+            # occupies. Only these explicitly enabled links add a riser.
+            sl,sr=model.suspended_step_bounds(p)
+            y0,y1=model.suspended_end_face(p,-1),model.suspended_end_face(p,1)
+            lower_step=model.suspended_end_inner(p,-1);upper_step=model.suspended_end_inner(p,1)
+            rail_z=roof if y<=lower_step or y>=upper_step else floor
+            lower=min(rail_z,web_z);upper=max(roof+rail_h,flange)
+            end_width=min(t,y1-y0)
+            parts.append(box(x-t/2,max(y0,min(y-end_width/2,y1-end_width)),lower,t,end_width,upper-lower))
+        else:
+            parts.append(box(x-t/2,y-t/2,floor,t,t,flange-floor))
     for x,y in model.battery_mounts(p).values():
         parts.append(cylinder(x,y,-drop-p.battery_tab_h,p.battery_mount_width/2,p.battery_tab_h))
         parts.append(cylinder(x,y,-drop-p.battery_tab_h/2,min(p.battery_mount_width,p.post_d)/2,drop+p.battery_tab_h/2+.18))
     result=fuse(parts)
     # Maintain battery clearance even where a wide inclined rail would
     # otherwise enter the wrapper space, without changing its floor.
-    cavity=box(-a,p.battery_y-p.battery_l/2-p.battery_clearance,floor+t,2*a,p.battery_l+2*p.battery_clearance,p.battery_h+2*p.battery_clearance)
+    cavity=box(-a,p.battery_y-p.battery_l/2-p.battery_clearance,floor+floor_h,2*a,p.battery_l+2*p.battery_clearance,p.battery_h+2*p.battery_clearance)
     if _clash(result,cavity)>1e-7:result=refined(result.cut(cavity))
     if not model.top_fastening(p) and model.battery_mounts(p):
         result=refined(result.cut(fuse([cylinder(x,y,-drop-p.battery_tab_h,p.post_hole/2,drop+p.battery_tab_h+.28) for x,y in model.battery_mounts(p).values()])))
@@ -300,7 +445,7 @@ def _battery_holder(p, drop=0., body=None, integrated=False):
     The mounting axes are always the AIO axes. If the web needs to sit
     lower, collars span the difference, not new holes in the frame.
     """
-    if model.frame_battery_holder(p):return _frame_ladder(p,drop,body)
+    if model.duct_ladder_holder(p):return _frame_ladder(p,drop,body)
     V,P=_api()
     a=p.battery_w/2+p.battery_clearance;t=p.battery_wall;b=model.battery_band_width(p)
     flange=-drop;floor=model.battery_floor(p)-drop
@@ -455,8 +600,20 @@ def _straight_smooth_beam(p,beam,sections,uniform=False):
     constant_width=max(widths)-min(widths)<1e-8
     span=widths[0]/2 if constant_width else max(widths)+.2
     def vec(x,y,z):return V(a[0]+x*ux+y*nx,a[1]+x*uy+y*ny,z)
-    side=_smooth_face([vec(radial(q),-span,q[2]) for q in low],
-                      [vec(radial(q),-span,q[2]) for q in high],flat_landing=uniform).extrude(V(2*span*nx,2*span*ny,0))
+    # Preserve the exact flat seating segment in the side spline, without
+    # dropping any width/junction stations from the separate plan profile.
+    side_low,side_high=low,high
+    flat_landing=uniform
+    if not uniform and beam in model.support_beams(p):
+        landing=0
+        for j,(lo,hi) in enumerate(zip(low[1:],high[1:]),1):
+            if abs(lo[2]-low[0][2])>1e-7 or abs(hi[2]-high[0][2])>1e-7:break
+            landing=j
+        if landing and landing<len(low)-1:
+            side_low=[low[0]]+low[landing:];side_high=[high[0]]+high[landing:]
+            flat_landing=True
+    side=_smooth_face([vec(radial(q),-span,q[2]) for q in side_low],
+                      [vec(radial(q),-span,q[2]) for q in side_high],flat_landing=flat_landing).extrude(V(2*span*nx,2*span*ny,0))
     if constant_width:return refined(side)
     xs=[(radial(l)+radial(h))/2 for l,h in zip(low,high)]
     z=min(q[2] for q in low+high)-2
@@ -500,15 +657,44 @@ def _recessed_outer_guard_shields(p):
     return result
 
 
-def _clip_to_guard_shields(shape,shields,label,allow_disconnected=False):
-    """Clip components individually, never the analytic guard itself."""
-    for tool in shields:
+def _remove_guard_covered_fragments(shape,guard):
+    """Ignore disconnected fragments that add no material to the intact wall.
+
+    A narrowing bore can expose a second tiny corner of a bent link's cap
+    above the main landing. It is already entirely contained by the guard
+    that will be fused with the link. Never choose by size or discard any
+    fragment extending outside that actual (possibly relieved) guard.
+    """
+    retained=[]
+    for solid in shape.Solids:
+        volume=_shape_volume(solid)
+        # Exact common, with a small relative tolerance for kernel volume
+        # integration. Require positive overlap even for very small solids.
+        covered=_clash(solid,guard)
+        if covered<=0 or abs(volume-covered)>max(1e-12,volume*1e-7):
+            retained.append(solid)
+    if len(retained)==1 and _valid_solid(retained[0]):
+        return retained[0]
+    return shape
+
+
+def _clip_to_guard_shields(shape,shields,label,allow_disconnected=False,covered_by=None):
+    """Clip components individually, never the analytic guard itself.
+
+    Exterior link caps alone may contain redundant disconnected pieces
+    hidden in the corresponding intact guard. All real link disconnections
+    remain errors, and other clearance operations retain their original
+    strict behavior.
+    """
+    for index,tool in enumerate(shields):
         bb=_shape_bounds(shape);cb=_shape_bounds(tool)
         if (bb.XMax<=cb.XMin or bb.XMin>=cb.XMax or bb.YMax<=cb.YMin or bb.YMin>=cb.YMax or bb.ZMax<=cb.ZMin or bb.ZMin>=cb.ZMax):continue
         try:
             cut=shape.cut(tool)
             if cut.isNull():raise ValueError('empty result')
             cut=refined(cut)
+            if covered_by is not None and not allow_disconnected and _shape_valid(cut) and len(cut.Solids)>1:
+                cut=_remove_guard_covered_fragments(cut,covered_by[index])
             if not (not cut.isNull() and _shape_valid(cut) and _shape_volume(cut)>1e-8 and (allow_disconnected or len(cut.Solids)==1)):raise ValueError('disconnected or invalid result')
         except Exception as exc:
             raise ValueError(f'{label}: duct inner-wall clearance would remove or disconnect this part. Check support or link dimensions ({exc}).') from exc
@@ -691,7 +877,7 @@ def outer_support_brace(p,beam,rib=False):
 
 def outer_pad_fillets(p,beam):
     # Exact circular plan fillets, extruded only to the brace landing height.
-    V,P=_api();z=model.pad_bottom(p);h=min(beam[5],p.motor_pad_h)
+    V,P=_api();z=model.pad_bottom(p);h=p.motor_pad_h
     for arc,tail in model.outer_root_fillets(p,beam):
         v=[V(x,y,z) for x,y in arc];t=[V(x,y,z) for x,y in tail]
         # FreeCAD Arc provides a true circular edge. The polyline fallback
@@ -894,7 +1080,7 @@ def _build_frame_assembly(p):
         nonlocal exterior_bores
         if exterior_bores is None:
             exterior_bores=[_duct_bore(p,x,y,margin=min(.015,p.wall*.04),end_extension=p.rib_h+.1) for x,y in ms.values()]
-        return add_strut(_clip_to_guard_shields(shape,exterior_bores,'Exterior structural link'))
+        return add_strut(_clip_to_guard_shields(shape,exterior_bores,'Exterior structural link',covered_by=guards))
     # Keep struts out of the flat motor seating face and screw-head face.
     # The pads themselves and optional tabs/feet are added after trimming.
     base=model.pad_bottom(p);seat=base+p.motor_pad_h
@@ -954,7 +1140,7 @@ def _build_frame_assembly(p):
                     if rib and q.rib_width>0 and q.rib_h>0:group.append(outer_support_brace(q,beam,True))
                 else:
                     if model.paired_support(p):group.extend(outer_pad_fillets(q,beam))
-                    if p.structure_profile=='Flat':
+                    if p.structure_profile=='Flat' and abs(h-p.motor_pad_h)<1e-8:
                         group.append(prism(model.beam_polygon(a,b,w1,w2,bend),0,h))
                         if rib and q.rib_width>0 and q.rib_h>0:
                             group.append(prism(model.beam_polygon(a,b,min(w1,q.rib_width),min(w2,q.rib_width),bend),h-.05,q.rib_h+.05))
@@ -991,7 +1177,8 @@ def _build_frame_assembly(p):
                 if rib and q.rib_width>0 and q.rib_h>0:add_exterior_link(raised_beam(q,beam,z1,z2,h2,True))
             if i-n in tie_indices:tie_bridges[i-n]=parent
             continue
-        if p.structure_profile=='Flat':
+        motor_landing=(i<n or any(k in model.MOTORS for k in (p.links[i-n]['start'],p.links[i-n]['end'])))
+        if p.structure_profile=='Flat' and (not motor_landing or abs(h-p.motor_pad_h)<1e-8):
             add_strut(prism(model.beam_polygon(a,b,w1,w2,bend),0,h))
             if rib and q.rib_width>0 and q.rib_h>0:
                 add_strut(prism(model.beam_polygon(a,b,min(w1,q.rib_width),min(w2,q.rib_width),bend),h-.05,q.rib_h+.05))
@@ -1097,7 +1284,7 @@ def _build_frame_assembly(p):
             raise ValueError(f'Printable frame intersects propeller clearance discs ({_shape_volume(overlap):.3f} mm³). Adjust mounting or structural geometry.')
     if not p.battery_enabled:return Assembly(body,{},refs)
     integrated=model.integrated_battery_holder(p)
-    nominal=body if model.frame_battery_holder(p) else _battery_holder(p,integrated=integrated)
+    nominal=body if model.duct_ladder_holder(p) else _battery_holder(p,integrated=integrated)
     # Detachable version: attempt a local relief at the real frame surface
     # rather than translating the entire holder for a flange intersection.
     if not integrated and _clash(body,nominal)>1e-5 and _clash(body,refs['WhoopBattery'])<=1e-5:
@@ -1119,7 +1306,7 @@ def _build_frame_assembly(p):
         drop=0.
     else:drop=_holder_drop(p,body,nominal)
     if drop:refs['WhoopBattery']=_battery_reference(p,drop)
-    holder=_battery_holder(p,drop,body,integrated) if drop or model.frame_battery_holder(p) else nominal
+    holder=_battery_holder(p,drop,body,integrated) if drop or model.duct_ladder_holder(p) else nominal
     if p.battery_align_motor_pads and abs(holder.BoundBox.ZMin-model.pad_bottom(p))>1e-5:
         raise ValueError('Flat holder alignment: a holder attachment extends below the motor-pad plane. Adjust duct or AIO attachment geometry.')
     # Keep every clearance check active, with the exact interfering part.
@@ -1130,7 +1317,7 @@ def _build_frame_assembly(p):
     if _clash(body,refs['WhoopBattery'])>1e-5:
         raise ValueError('Battery intersects the main frame even after underside clearance adjustment.')
     if integrated:
-        if shields and (not model.frame_battery_holder(p) or any(_clash(holder,shield)>1e-7 for shield in shields)):
+        if shields and (not model.duct_ladder_holder(p) or any(_clash(holder,shield)>1e-7 for shield in shields)):
             holder=_clip_to_guard_shields(holder,shields,'Integrated battery holder')
         combined=_integrated_union(body,holder)
         if model.outer_support(p):combined=_clean_exterior_ducts(p,combined)

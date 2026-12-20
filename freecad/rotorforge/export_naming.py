@@ -1,5 +1,6 @@
 """Consistent, cross-platform names for user-facing project exports."""
 import re
+from datetime import datetime
 from pathlib import Path, PureWindowsPath
 
 _INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
@@ -32,6 +33,22 @@ def project_name(document=None):
         if label and not label.casefold().startswith('rotorforge'):
             return label
     return 'Untitled'
+
+
+def create_export_folder(destination, document=None):
+    """Allocate a fresh timestamped project folder without overwriting exports."""
+    root = Path(destination)
+    root.mkdir(parents=True, exist_ok=True)
+    prefix = project_name(document) + "_" + datetime.now().strftime("%Y%m%d_%H%M%S")
+    index = 1
+    while True:
+        folder = root / (prefix if index == 1 else f"{prefix}_{index}")
+        try:
+            # mkdir itself reserves the name, including for simultaneous exports.
+            folder.mkdir()
+            return folder
+        except FileExistsError:
+            index += 1
 
 
 def image_name(document=None, preview=False, look=None):

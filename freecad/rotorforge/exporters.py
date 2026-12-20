@@ -1,6 +1,5 @@
 """STEP assembly plus exact, dependency-free line/arc/circle cutting files."""
 import csv
-from datetime import datetime
 import html
 import json
 import math
@@ -247,17 +246,8 @@ def export_package(settings, destination, export_options=None):
     warnings = require_valid(p)
     shapes = build_shapes(p)
     active_carbon = carbon_roles(p)
-    root = Path(destination)
-    root.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    from .export_naming import project_name
-    prefix = project_name(settings.Document) + "_" + stamp
-    folder = root / prefix
-    index = 2
-    while folder.exists():
-        folder = root / (prefix + "_" + str(index))
-        index += 1
-    folder.mkdir()
+    from .export_naming import create_export_folder
+    folder = create_export_folder(destination, settings.Document)
     try:
         if selections['assembly_step']:
             Part.makeCompound([shapes[role] for role in physical_roles(p)]).exportStep(str(folder / "FrameAssembly.step"))

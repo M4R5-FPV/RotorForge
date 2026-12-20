@@ -78,7 +78,7 @@ AIO_FASTENING = ('Through screws and nuts', 'Top screws into plastic')
 # Stable serialized values; display wording is independent of existing projects.
 AIO_FASTENING_LABELS = dict(zip(AIO_FASTENING, ('Bottom-up screws + top nuts', 'Top-down screws into plastic')))
 BATTERY_MOUNTS = ('Screw-on (shared AIO holes)', 'Integrated')
-BATTERY_HOLDER_STYLES = ('Twin bands', 'Compact ladder', 'Open rung cradle', 'Frame ladder')
+BATTERY_HOLDER_STYLES = ('Twin bands', 'Compact ladder', 'Open rung cradle', 'Frame ladder', 'Suspended ladder')
 BATTERY_REINFORCEMENT_STYLES = ('None',) + INFILL_STYLES
 SCULPTED_CANOPY='Sculpted canopy'
 FLEX_CANOPY=SCULPTED_CANOPY  # legacy internal aliases
@@ -298,6 +298,11 @@ class Parameters:
     battery_frame_count: int=2
     battery_frame_top_count: int=2
     battery_frame_top_width: float=1.6
+    battery_suspended_inset: float=3.0  # inset of lower step crossbars from the upper ends
+    battery_suspended_rail_h: float=1.2  # constant section height along the entire stepped rail
+    battery_suspended_lower_h: float=0.0  # 0 = match holder wall (legacy floor thickness)
+    battery_suspended_upper_h: float=1.2  # independent upper crossbar stock height
+    battery_suspended_upper_offset: float=0.0  # outward travel from the downward bend
     battery_frame_lip: float=1.5
     battery_frame_anchor_width: float=2.6
     battery_frame_anchor_height: float=2.4  # legacy key: vertical strut thickness
@@ -468,6 +473,11 @@ class Parameters:
                     if not isinstance(x['rib'],bool): raise ValueError('Invalid rib flag')
                     clean.append(x)
                 data[k]=clean
+        # Legacy auto upper height followed the saved side rail height.
+        # Freeze that effective value once at load, so later rail edits
+        # never change the independent upper crossbar setting.
+        if data.get('battery_suspended_upper_h',0.)==0.:
+            data['battery_suspended_upper_h']=data.get('battery_suspended_rail_h',base.battery_suspended_rail_h)
         # Older holders used separate screws. Migrate their usual AIO pilot
         # sizes to through-clearance sizes; preserve explicitly custom sizes.
         if 'battery_head_gap' not in raw:
@@ -670,17 +680,39 @@ def pad_ray_radius(p,motor,angle):
         else:hi=mid
     return lo
 
+def motor_pad_landing(p,beam):
+    """Flat full-height root through the motor seating envelope.
+
+    Non-round pads are inscribed in this envelope. Carry the entire
+    section, not just its centreline, outside the protected motor seat
+    before starting the rise or reducing the height. The small extra
+    projection accounts for swept/wide sections on curved paths.
+    """
+    a,b,w1,w2,bend,_,_=beam
+    length=math.dist(a,b)
+    if length<.05:raise ValueError('Motor support endpoints are too close.')
+    ux,uy=(b[0]-a[0])/length,(b[1]-a[1])/length
+    cx,cy=support_motor_center(p,beam)
+    projection=(cx-a[0])*ux+(cy-a[1])*uy+p.motor_pad_d/2
+    width=max(w1,w2)+(p.junction_extra if p.support_junctions else 0.)
+    sweep=abs(bend)*width/math.hypot(length,2*bend)
+    return min(length-.025,max(.025,projection+sweep+.12))
+
+
 @_memo_profile
 def paired_landing(p,beam):
-    # Flat root length measured from the buried shoulder to the actual pad edge.
+    # Preserve the previous fillet landing as well as the new full-seat
+    # boundary. The pad outline may be well inside that round envelope.
     a,b=beam[:2];c=support_motor_center(p,beam);motor=min(motors(p),key=lambda k:math.dist(c,motors(p)[k]))
-    poly=pad_outline(p,motor);l=math.dist(a,b);ux,uy=(b[0]-a[0])/l,(b[1]-a[1])/l
-    lo,hi=0.,min(l*.45,p.motor_pad_d)
+    poly=pad_outline(p,motor);length=math.dist(a,b);ux,uy=(b[0]-a[0])/length,(b[1]-a[1])/length
+    lo,hi=0.,min(length*.45,p.motor_pad_d)
     for _ in range(24):
-        q=(lo+hi)/2
-        if _pad_contains(poly,a[0]-c[0]+q*ux,a[1]-c[1]+q*uy):lo=q
-        else:hi=q
-    return min(l*.45,max(.15,lo+.12+p.support_pair_fillet))
+        t=(lo+hi)/2
+        if _pad_contains(poly,a[0]-c[0]+t*ux,a[1]-c[1]+t*uy):lo=t
+        else:hi=t
+    former=min(length*.45,max(.15,lo+.12+p.support_pair_fillet))
+    return max(motor_pad_landing(p,beam),former)
+
 
 def outer_support(p): return p.support_attachment==SUPPORT_ATTACHMENTS[1]
 
@@ -694,13 +726,11 @@ def straight_support_end(p):
 
 @_memo_profile
 def straight_support_sections(p,beam,z1,z2,h2,rib=False):
-    """Straight exposed span with a buried, planar motor-seat scarf.
+    """Flat full-height motor landing followed by a straight incline.
 
-    Set the line at the pad clearance boundary, then extend it back into
-    the actual pad. The root is confined to the pad's Z interval by flat
-    planes, not by the cylindrical seating cutter. This avoids a curved
-    notch at the visible root even when the pad is lowered or the spoke
-    is wide. A short low landing is retained for deeply scalloped pads.
+    Both faces of the root stay at the pad's base and seat through the
+    seating envelope, even when the actual pad edge is scalloped or
+    polygonal. The exposed incline retains the selected duct-end section.
     """
     a,b,w1,w2,_,h,_=beam
     length=math.dist(a,b)
@@ -720,70 +750,23 @@ def straight_support_sections(p,beam,z1,z2,h2,rib=False):
         mid=(low+high)/2
         if inside(mid):low=mid
         else:high=mid
-    edge=low
-    # The entire section is beyond the nominal seating cylinder at this
-    # axial station, including angled pairs and wide/tapered sections.
+    root=max(0.,low-min(.85,max(.3,w1*.4)))
     anchor=(c[0]-a[0])*ux+(c[1]-a[1])*uy+radius+.012
     if length-anchor<.05:raise ValueError('Straight motor support has no exposed span.')
-    root=max(0.,edge-min(.85,max(.3,w1*.4)))
     if anchor-root<.05:raise ValueError('Straight motor support has no pad landing.')
     base=z1;seat=base+p.motor_pad_h
-    thick=min(h,p.motor_pad_h)
-    # Rising struts meet the top of the seat; descending/level struts
-    # retain a low root. Never move the selected duct-end section.
-    top=seat if z2+h2>seat else base+thick
-    bottom=top-thick
-    slope_low=(z2-bottom)/(length-anchor)
-    slope_high=(z2+h2-top)/(length-anchor)
-    # A finite buried toe also supports narrow lobed or hexagonal pads,
-    # where the true edge can be well inside the clearance cylinder.
-    toe=min(thick*.35,.25)
-    if rib:
-        # Merge the rib into the main scarf at the seat rather than
-        # cutting a second curved notch. It grows along a straight line
-        # from a buried strip to the requested duct-end rib section.
-        bottom=max(base,top-min(.05,thick*.3))
-        slope_low=(z2+h2-.05-bottom)/(length-anchor)
-        slope_high=(z2+h2+p.rib_h-top)/(length-anchor)
-        toe=min(.04,thick*.15)
-    def raw(t):return bottom+slope_low*(t-anchor),top+slope_high*(t-anchor)
-    def levels(t):
-        lo,hi=raw(t)
-        if t<=anchor+1e-9:
-            hi=max(base+toe,min(seat,hi))
-            lo=max(base,min(hi-toe,lo))
-        return lo,hi
-    # Insert exact breakpoints at the planar limits, keeping each exposed
-    # incline linear rather than approximating the scarf with samples.
-    stations=[root,anchor,length]
-    def crossing(value,origin,slope):
-        if abs(slope)>1e-12:
-            t=anchor+(value-origin)/slope
-            if root+1e-7<t<anchor-1e-7:stations.append(t)
-    for value in (base+toe,seat):crossing(value,top,slope_high)
-    for value in (base,seat-toe):crossing(value,bottom,slope_low)
-    crossing(-toe,bottom-top,slope_low-slope_high)
-    stations=sorted(set(stations))
+    lo,hi=(seat-.05,seat) if rib else (base,seat)
+    end_lo=z2+h2-.05 if rib else z2
+    end_hi=z2+h2+(p.rib_h if rib else 0.)
     sections=[]
-    for t in stations:
-        lo,hi=levels(t);x,y=a[0]+ux*t,a[1]+uy*t
+    for t,bottom,top in ((root,lo,hi),(anchor,lo,hi),(length,end_lo,end_hi)):
+        x,y=a[0]+ux*t,a[1]+uy*t
         w=w1+(w2-w1)*(t-root)/(length-root)
-        if t==length:
-            x,y=b;w=w2
-            lo=z2+h2-.05 if rib else z2
-            hi=lo+(p.rib_h+.05 if rib else h2)
         if rib:w=min(w,p.rib_width)
-        sections.append(((x+nx*w/2,y+ny*w/2,lo),(x-nx*w/2,y-ny*w/2,lo),
-                         (x-nx*w/2,y-ny*w/2,hi),(x+nx*w/2,y+ny*w/2,hi)))
-    # Remove redundant collinear sections; avoid coplanar split faces.
-    result=[]
-    for row in sections:
-        result.append(row)
-        while len(result)>=3:
-            u,v,w=result[-3:];d=math.dist(u[0][:2],w[0][:2]);f=math.dist(u[0][:2],v[0][:2])/d if d else 0.
-            if max(math.dist(tuple(x+(z-x)*f for x,z in zip(i,k)),j) for i,j,k in zip(u,v,w))>1e-7:break
-            result.pop(-2)
-    return result
+        sections.append(((x+nx*w/2,y+ny*w/2,bottom),(x-nx*w/2,y-ny*w/2,bottom),
+                         (x-nx*w/2,y-ny*w/2,top),(x+nx*w/2,y+ny*w/2,top)))
+    return sections
+
 
 def outer_support_blend_top(p,end_h):
     """Height of the gradual brace-to-stem transition, in global Z."""
@@ -811,9 +794,11 @@ def outer_support_sections(p,beam,rib=False):
     ri,ro=guard_radii_at(p,lo);depth=p.support_outer_depth
     height=p.support_outer_height or p.guard_height;join=lo-.12
     # Flat landing extends beyond the pad perimeter for the root fillets.
-    land=min(ri*.72,max(.15,p.motor_pad_d/2+outer_root_radius(p)+.25))
+    land=max(motor_pad_landing(p,beam),min(ri*.72,max(.15,p.motor_pad_d/2+outer_root_radius(p)+.25)))
     if paired_support(p):land=paired_landing(p,beam)
-    thick=min(h,p.motor_pad_h);end_h=p.support_end_h if p.support_taper else h
+    # The buried/level root takes the full pad height. Retain the former
+    # exposed brace profile after a short transition from that landing.
+    thick=min(h,p.motor_pad_h);root_h=p.motor_pad_h;end_h=p.support_end_h if p.support_taper else h
     # The brace wraps around the lower rim; the tall stem is the main
     # exterior wall attachment.
     gap=.045
@@ -849,9 +834,12 @@ def outer_support_sections(p,beam,rib=False):
     def width(t):
         q=max(0.,1-min(t,1-t)*run/max(.1,p.junction_length)) if p.support_junctions else 0.
         return w1+(w2-w1)*t+p.junction_extra*q*q*(3-2*q)
-    sections=[section((0.,base),(0.,base+thick),0.,width(0.))]
+    sections=[section((0.,base),(0.,base+root_h),0.,width(0.))]
+    root_blend=min(.45,max(.6,min(2.,abs(root_h-thick)*2.))/run)
     for i in range(25):
         t=i/24;low=edge(t,land,base,r_out,join);high=edge(t,land,base+thick,r_in,join)
+        q=max(0.,1.-t/max(root_blend,1e-9));q=q*q*(3.-2.*q)
+        high=(high[0],high[1]+(root_h-thick)*q)
         lateral=32*bend*t**3*(1-t)**3
         if regions and 0<t<1:
             r=(low[0]+high[0])/2;x=a[0]+ux*r+nx*lateral;y=a[1]+uy*r+ny*lateral
@@ -1655,6 +1643,7 @@ def _iter_beam_sections(p,beam,z1,z2,h2):
     # Add stations at the blend transitions, even for long supports.
     is_spoke=beam in support_beams(p)
     blend=min(.45,p.junction_length/l) if not is_spoke or p.support_junctions else 0.
+    if p.structure_profile=='Flat' and is_spoke:blend=0.
     ts=set(i/8 for i in range(9))
     if blend>1e-6:ts.update((blend/2,blend,1-blend,1-blend/2))
     # Keep a flat landing inside each motor pad. Start the rise only at
@@ -1662,13 +1651,19 @@ def _iter_beam_sections(p,beam,z1,z2,h2):
     centres=tuple(motors(p).values())
     start_pad=any(math.dist(a,c)<1e-6 for c in centres)
     end_pad=any(math.dist(b,c)<1e-6 for c in centres)
-    landing=min(.46,(p.motor_pad_d/2+.12)/l)
     start_rim,end_rim=underside_ends(p,beam,z1,z2,h2)
-    rim_landing=0.  # no flat, protruding terminal block under the rim
-    if is_spoke and paired_support(p):start_pad=True;landing=paired_landing(p,beam)/l
-    t0=landing if start_pad else rim_landing if start_rim else 0.
-    t1=1.-(landing if end_pad else rim_landing if end_rim else 0.)
+    if is_spoke and paired_support(p):start_pad=True
+    t0=(paired_landing(p,beam) if is_spoke and paired_support(p) else motor_pad_landing(p,beam))/l if start_pad else 0.
+    reverse=(b,a,w2,w1,-bend,h2,rib)
+    t1=1.-motor_pad_landing(p,reverse)/l if end_pad else 1.
+    if t1<=t0+1e-8:raise ValueError('Motor pad landings leave no structural link span.')
     ts.update((t0,t1))
+    # Transition only immediately after the level landing, without
+    # imposing motor-pad thickness on the duct end or the entire strut.
+    root_blend=min((t1-t0)*.45,max(.6,min(2.,abs(p.motor_pad_h-h)*2.))/l) if start_pad else 0.
+    end_blend=min((t1-t0)*.45,max(.6,min(2.,abs(p.motor_pad_h-h2)*2.))/l) if end_pad else 0.
+    if root_blend:ts.update((t0+root_blend/2,t0+root_blend))
+    if end_blend:ts.update((t1-end_blend/2,t1-end_blend))
     if (start_rim or end_rim) and p.structure_profile=='Curved':
         # Denser sections at the steep end of the quarter-arc-like sweep.
         for u in (.85,.93,.97,.99):
@@ -1692,8 +1687,15 @@ def _iter_beam_sections(p,beam,z1,z2,h2):
         f=u if p.structure_profile=='Print-optimized ramp' else u+(ease-u)*p.vertical_curve
         z=z1+(z2-z1)*f
         height=h+(h2-h)*t
-        if (start_pad and t<=t0+1e-8) or (end_pad and t>=t1-1e-8):
-            height=min(height,p.motor_pad_h)
+        def landing_weight(distance,blend):
+            q=max(0.,min(1.,1.-distance/max(blend,1e-9)))
+            return q*q*(3.-2.*q)
+        if start_pad:
+            weight=landing_weight(t-t0,root_blend)
+            height+=(p.motor_pad_h-height)*weight
+        if end_pad:
+            weight=landing_weight(t1-t,end_blend)
+            height+=(p.motor_pad_h-height)*weight
         extra=0
         if blend>1e-6:
             q=max(0,1-min(t,1-t)/blend);extra=p.junction_extra*q*q*(3-2*q)
@@ -1833,18 +1835,22 @@ def _uniform_spoke_profiles(p,beam,z1,z2,h2,rib=False):
     a,b,w1,w2,bend,h,_=beam
     dx,dy=b[0]-a[0],b[1]-a[1];length=math.hypot(dx,dy)
     ux,uy=dx/length,dy/length;nx,ny=-uy,ux
-    # Keep a flat landing under the pad; curve starts just inside its edge.
-    # The pad seating cutter still protects the complete mounting surface.
-    landing=paired_landing(p,beam) if paired_support(p) else min(length*.45,max(.1,p.motor_pad_d/2-.25))
+    # Keep the full-height landing level through the motor seat before
+    # beginning the curve. The seating cutter remains unchanged.
+    landing=motor_pad_landing(p,beam)
     startz=z1+h/2;endz=z2+h2;rise=endz-startz
     c=.18+.3722847498*p.vertical_curve
     run=length-landing
     regions=battery_route_regions(p)
     route_blend=max(1.5,min(3.,p.junction_length))
+    root_blend=min(.45,max(.6,min(2.,abs(p.motor_pad_h-h)*2.))/run)
+    def root_weight(t):
+        q=max(0.,min(1.,1.-t/max(root_blend,1e-9)))
+        return q*q*(3.-2.*q)
     def centre(t):
         u=1-t
         r=landing+run*(3*u*u*t*c+3*u*t*t+t*t*t)
-        z=startz+rise*(3*u*t*t*(1-c)+t*t*t)
+        z=startz+rise*(3*u*t*t*(1-c)+t*t*t)+(p.motor_pad_h-h)*.5*root_weight(t)
         lateral=32*bend*t**3*(1-t)**3
         x=a[0]+ux*r+nx*lateral;y=a[1]+uy*r+ny*lateral
         if regions and 0<t<1:
@@ -1862,8 +1868,8 @@ def _uniform_spoke_profiles(p,beam,z1,z2,h2,rib=False):
         if t==1.:sx,sy,angle=ux,uy,math.pi/2
         ox,oy=-sy,sx
         vx,vy,vz=-sx*math.sin(angle),-sy*math.sin(angle),math.cos(angle)
-        width=w1;thick=h
-        if at_pad:thick=min(h,p.motor_pad_h);z=z1+thick/2
+        width=w1;thick=h+(p.motor_pad_h-h)*root_weight(t)
+        if at_pad:thick=p.motor_pad_h;z=z1+thick/2
         if rib:
             width=min(width,p.rib_width)
             # Taper the explicitly requested rib before the guard contact.
@@ -1877,10 +1883,11 @@ def _uniform_spoke_profiles(p,beam,z1,z2,h2,rib=False):
     # tangent start of the arc. Straight-in-plan profiles use a separate
     # straight landing edge in the CAD face, not an interpolated kink.
     result.append(section(a[0],a[1],startz,ux,uy,0.,True))
-    for i in range(25):
-        t=t_end*i/24;x,y,z=centre(t)
+    ts=sorted(set([t_end*i/24 for i in range(25)]+[t for t in (root_blend/2,root_blend) if 0<t<t_end]))
+    for i,t in enumerate(ts):
+        x,y,z=centre(t)
         if i==0:tx,ty,tz=ux,uy,0.
-        elif i==24 and not rib:
+        elif t==1. and not rib:
             # Explicit vertical tangent, radial section at the lower rim.
             tx,ty,tz=ux*1e-10,uy*1e-10,max(rise,1e-6)
         else:
@@ -2010,8 +2017,16 @@ def frame_battery_holder(p):
     return p.battery_holder_style==BATTERY_HOLDER_STYLES[3]
 
 
+def suspended_battery_holder(p):
+    return p.battery_holder_style==BATTERY_HOLDER_STYLES[4]
+
+
+def duct_ladder_holder(p):
+    return frame_battery_holder(p) or suspended_battery_holder(p)
+
+
 def integrated_battery_holder(p):
-    return frame_battery_holder(p) or p.battery_mount=='Integrated'
+    return duct_ladder_holder(p) or p.battery_mount=='Integrated'
 
 
 def battery_fastener_bottom(p,key,drop=0.):
@@ -2071,7 +2086,7 @@ def frame_ladder_anchors(p):
     radius=ro+frame_ladder_anchor_depth(p)*.45
     # Keep the original radius for the fixed holder-side reference stations.
     # Aim the actual duct endpoint at the selected angle inside the real wall.
-    bars=frame_ladder_top_bars(p)
+    bars=suspended_flat_top_bars(p) if suspended_battery_holder(p) else frame_ladder_top_bars(p)
     result=[]
     for key,(mx,my) in motors(p).items():
         side=-1 if key.endswith('L') else 1
@@ -2090,7 +2105,11 @@ def frame_ladder_anchors(p):
             nominal_end=(mx-side*radius*math.cos(nominal),my-front*radius*math.sin(nominal))
             target=root_y+nominal_end[1]-ref_y
             # Corner roots coincide with the actual end upright (or floor rung).
-            cy=frame_ladder_corner_root(p,key)[0] if slot==0 else _frame_ladder_reference_root(target,nominal_end,outer,p.battery_frame_anchor_width,y0,y1)
+            if slot==0:
+                cy=frame_ladder_corner_root(p,key)[0]
+            else:
+                r0,r1=suspended_step_bounds(p) if suspended_battery_holder(p) else (y0,y1)
+                cy=_frame_ladder_reference_root(target,nominal_end,outer,p.battery_frame_anchor_width,r0,r1)
             angle=theta+math.radians(offset)
             end=(mx-side*landing_radius*math.cos(angle),my-front*landing_radius*math.sin(angle))
             result.append((key,(side*a,cy),end,z,h,slot))
@@ -2099,8 +2118,11 @@ def frame_ladder_anchors(p):
 
 def frame_ladder_corner_root(p,key):
     """Fixed end-band section: full upright height when an end bar exists."""
-    bars=frame_ladder_top_bars(p)
     front=key.startswith('F')
+    if suspended_battery_holder(p):
+        y,w=suspended_end_station(p,1 if front else -1)
+        return y,w,p.battery_suspended_rail_h
+    bars=frame_ladder_top_bars(p)
     if len(bars)>=2:
         y,w=bars[-1 if front else 0]
         height=battery_top(p)+p.battery_clearance+p.battery_wall-battery_floor(p)
@@ -2130,6 +2152,14 @@ def frame_ladder_transition(p,key,start,end,slot=0):
     # Its perpendicular width is the projection of that band onto the strip.
     span=frame_ladder_corner_root(p,key)[1] if slot==0 else w*length/abs(dx)
     w=span*abs(dx)/length
+    if suspended_battery_holder(p):
+        sl,sr=suspended_step_bounds(p)
+        if slot:
+            y0,y1=sl,sr
+        elif key.startswith('F'):
+            y0=sr-band
+        else:
+            y1=sl+band
     if cy-span/2<y0-1e-8 or cy+span/2>y1+1e-8:
         raise ValueError('Frame ladder anchor does not fit its fixed rail landing at this angle. Adjust duct angle, anchor width or rung spacing.')
     dy=end[1]-cy;length=math.hypot(dx,dy)
@@ -2139,7 +2169,7 @@ def frame_ladder_transition(p,key,start,end,slot=0):
     left,right=cy-span/2,cy+span/2
     # Holder-side heights follow only the physical holder sections. Neither
     # corner nor additional roots depend on duct-end thickness or height.
-    root_h=frame_ladder_corner_root(p,key)[2] if slot==0 else t+p.battery_frame_lip
+    root_h=p.battery_suspended_rail_h if suspended_battery_holder(p) else frame_ladder_corner_root(p,key)[2] if slot==0 else t+p.battery_frame_lip
     return root,outer,(nx,ny),[(left,right,-.5,.5,root_h)]
 
 
@@ -2189,7 +2219,7 @@ def frame_ladder_terminal(p,key,start,end,z,h,floor=None,slot=0):
     origin=(outer,start[1]);dx,dy=end[0]-origin[0],end[1]-origin[1]
     length=math.hypot(dx,dy);ux,uy=dx/length,dy/length
     mx,my=motors(p)[key];w=frame_ladder_width(p,key,start,end,slot)
-    floor=battery_floor(p) if floor is None else floor
+    floor=ladder_root_z(p,slot) if floor is None else floor
     radius=frame_ladder_landing_radius(p,z,h)
     # Earliest outer-wall contact anywhere in the rising transition.
     low=min(floor,z);high=max(floor+bands[0][4],z+h)
@@ -2221,12 +2251,194 @@ def frame_ladder_terminal(p,key,start,end,z,h,floor=None,slot=0):
             (origin[0]+ux*reach,origin[1]+uy*reach))
 
 
+def suspended_corner_sections(p,key,start,end,z,h,drop=0.):
+    """Fixed longitudinal rail end -> smooth outward turn -> level duct landing.
+
+    Every section is normal to the plan path. Its width matches the side
+    rail, so the duct connector is a continuation, not a lateral tab.
+    """
+    t=p.battery_wall
+    f=1 if key.startswith('F') else -1
+    side=-1 if key.endswith('L') else 1
+    x=start[0];y=suspended_end_face(p,f)
+    root_z=ladder_root_z(p)-drop
+    rail_h=p.battery_suspended_rail_h
+    dx=side*(end[0]-x)
+    if dx<=t*.45:
+        raise ValueError('Suspended ladder needs space for its continuous duct connection. Reduce the battery width or choose another duct angle.')
+    # Quadratic turn tangent to both the longitudinal rail and terminal line.
+    # Increase the control distance until the inside radius can carry the
+    # complete rail width. The rail-side station never changes.
+    d=max(t*1.3,math.sqrt(dx*t)*1.3)
+    mx,my=motors(p)[key];r=frame_ladder_landing_radius(p,z,h)
+    zs=[min(root_z,z),max(root_z+rail_h,z+h)]
+    zs+= [row[0] for row in guard_profile(p) if zs[0]<row[0]<zs[1]]
+    ro=max(guard_radii_at(p,zz)[1] for zz in zs)
+    _,w=suspended_end_station(p,f);embed=min(.3,w*.35)
+    def row(px,py,tx,ty,zz,hh):
+        mag=math.hypot(tx,ty);ox,oy=-ty/mag*t/2,tx/mag*t/2
+        return [(px-ox,py-oy,zz),(px+ox,py+oy,zz),
+                (px+ox,py+oy,zz+hh),(px-ox,py-oy,zz+hh)]
+    def make_rows(curve,terminal,tangent):
+        rows=[row(x,y-f*embed,0,f,root_z,rail_h)]
+        # Sample the turn more finely than one extrusion path. Reject
+        # inside-radius collapse and pre-terminal duct crossings; otherwise
+        # an angular choice could send the strut across the prop bore.
+        prev=None
+        for i in range(25):
+            k=i/24;px,py,tx,ty,cx,cy=curve(k)
+            speed=math.hypot(tx,ty)
+            if speed<=1e-8:return None
+            cross=abs(tx*cy-ty*cx)
+            if cross>1e-10 and speed**3/cross<=t/2+.015:return None
+            if prev is not None and side*(px-prev[0])<-.001:return None
+            prev=(px,py)
+            blend=k*k*(3-2*k)
+            rrow=row(px,py,tx,ty,root_z+(z-root_z)*blend,rail_h+(h-rail_h)*blend)
+            if min(math.hypot(q[0]-mx,q[1]-my) for q in rrow)<ro-.001:return None
+            # 13 sections for the CAD loft, with the extra samples used
+            # only to test the physical inside radius and plan clearance.
+            if i%2==0:rows.append(rrow)
+        rows.append(row(*terminal,*tangent,z,h))
+        return rows
+    factors=(1.,1.3,.8,1.6,.6,2.,.45)
+    for factor in factors:
+        c=(x,y+f*d*factor)
+        vx,vy=end[0]-c[0],end[1]-c[1]
+        length=math.hypot(vx,vy)
+        if length<=.1:continue
+        ux,uy=vx/length,vy/length;nx,ny=-uy,ux
+        # Find the first outside contact across the full strip and embed
+        # its flat terminal to the actual selected radial wall landing.
+        earliest=float('inf');reach=0.;limit=float('inf')
+        for q in (-t/2,0.,t/2):
+            xx,yy=c[0]+nx*q-mx,c[1]+ny*q-my
+            along=xx*ux+yy*uy;perp=xx*uy-yy*ux
+            if ro*ro<=perp*perp or r*r<=perp*perp:break
+            outer=-along-math.sqrt(ro*ro-perp*perp)
+            near=-along-math.sqrt(r*r-perp*perp)
+            far=-along+math.sqrt(r*r-perp*perp)
+            earliest=min(earliest,outer);reach=max(reach,near);limit=min(limit,far)
+        else:
+            # At large angles the target can be on the far side of the
+            # circle along this ray. Never extend the terminal through it.
+            if length>reach+max(.2,t*.5):continue
+            approach=earliest-.06;reach=min(limit,max(reach,length))
+            if approach<=.06 or reach<=approach+.025:continue
+            ax,ay=c[0]+ux*approach,c[1]+uy*approach
+            ex,ey=c[0]+ux*reach,c[1]+uy*reach
+            def curve(k):
+                v=1-k
+                px=v*v*x+2*v*k*c[0]+k*k*ax
+                py=v*v*y+2*v*k*c[1]+k*k*ay
+                tx=2*(v*(c[0]-x)+k*(ax-c[0]));ty=2*(v*(c[1]-y)+k*(ay-c[1]))
+                cx=2*(ax-2*c[0]+x);cy=2*(ay-2*c[1]+y)
+                return px,py,tx,ty,cx,cy
+            rows=make_rows(curve,(ex,ey),(ux,uy))
+            if rows:return rows,embed
+    # Wider angular travel: tangent cubic with a radial terminal. This
+    # approaches the selected wall point from outside instead of cutting
+    # diagonally across the duct to reach it.
+    radial=math.hypot(mx-end[0],my-end[1])
+    ux,uy=(mx-end[0])/radial,(my-end[1])/radial
+    # Use the same embedded radial envelope for the entire strip width.
+    rr=math.sqrt(max(.01,r*r-(t/2)**2))
+    ax,ay=mx-ux*(ro+.08),my-uy*(ro+.08)
+    ex,ey=mx-ux*rr,my-uy*rr
+    gap=math.hypot(ax-x,ay-y)
+    for factor in factors:
+        for lead in (max(.45,gap*.20),max(.4,gap*.10),max(.6,gap*.32)):
+            c=(x,y+f*d*factor);q=(ax-ux*lead,ay-uy*lead)
+            def curve(k):
+                v=1-k
+                px=v**3*x+3*v*v*k*c[0]+3*v*k*k*q[0]+k**3*ax
+                py=v**3*y+3*v*v*k*c[1]+3*v*k*k*q[1]+k**3*ay
+                tx=3*(v*v*(c[0]-x)+2*v*k*(q[0]-c[0])+k*k*(ax-q[0]))
+                ty=3*(v*v*(c[1]-y)+2*v*k*(q[1]-c[1])+k*k*(ay-q[1]))
+                cx=6*(v*(q[0]-2*c[0]+x)+k*(ax-2*q[0]+c[0]))
+                cy=6*(v*(q[1]-2*c[1]+y)+k*(ay-2*q[1]+c[1]))
+                return px,py,tx,ty,cx,cy
+            rows=make_rows(curve,(ex,ey),(ux,uy))
+            if rows:return rows,embed
+    raise ValueError('Not enough room for a smooth longitudinal duct connection at this angle. Adjust the angle, holder spacing or rail width.')
+
+
+def suspended_corner_arch_landmarks(p,key,rows,drop=0.):
+    """Geometry of the common outer arch, independent of crossbar positions."""
+    f=1 if key.startswith('F') else -1
+    _,upper,r,theta=suspended_bend_geometry(p,f)
+    rail_h=p.battery_suspended_rail_h
+    roof=ladder_root_z(p)-drop
+    R=r+rail_h/2
+    y0=upper-f*R*math.sin(theta)
+    z0=roof+rail_h-R*(1-math.cos(theta))
+    end_y=suspended_end_face(p,f)
+    shelf=f*(end_y-y0)
+    def centre(row):
+        return ((row[0][0]+row[1][0])/2,(row[0][1]+row[1][1])/2)
+    distances=[shelf-f*(end_y-centre(rows[0])[1]),shelf]
+    for a,b in zip(rows[1:-2],rows[2:-1]):
+        distances.append(distances[-1]+math.dist(centre(a),centre(b)))
+    return f,upper,R,theta,roof,rail_h,y0,z0,shelf,distances,distances[-1],rows[-1][2][2]
+
+
+def suspended_corner_arch(p,key,rows,drop=0.):
+    """Raise the upper edge into a continuous arch from duct to stair.
+
+    The existing width, plan path, lower face and exact terminal section
+    stay unchanged. Curve height is evaluated along the combined shelf
+    and connector, from the end of the upper rail's downward bend to the
+    level duct landing. The shelf reinforcement is the same width as the
+    rail and ends at the original curve, not in the battery opening.
+    """
+    f,upper,R,theta,roof,rail_h,y0,z0,shelf,distances,L,end_z=suspended_corner_arch_landmarks(p,key,rows,drop)
+    if shelf<=1e-8 or L<=1e-8 or end_z<=z0:return rows,[]
+    # Quarter-elliptic silhouette: vertical tangent at the stair, level
+    # tangent at the duct. Preserve the existing stock wherever larger.
+    def arch(s):
+        u=max(0.,min(1.,s/L))
+        return z0+(end_z-z0)*math.sqrt(max(0.,u*(2-u)))
+    def raised(row,s):
+        top=max(row[2][2],arch(s))
+        return row[:2]+[(q[0],q[1],top) for q in row[2:]]
+    reinforced=[raised(row,s) for row,s in zip(rows[:-1],distances)]+[rows[-1]]
+    # The pre-terminal and buried cross-sections are the original height.
+    reinforced[-2]=rows[-2]
+    # Sample the elliptical parameter, not only y, near the nearly
+    # vertical beginning of the arch. Include the exact tangent and root.
+    a=math.acos(max(-1.,min(1.,1-shelf/L)))
+    stations=sorted(set([0.,shelf,f*(upper-y0)]+[L*(1-math.cos(a*i/18)) for i in range(1,18)]))
+    stations=[v for j,v in enumerate(stations) if 0<=v<=shelf and (j==0 or v-stations[j-1]>1e-7)]
+    if not stations or abs(stations[-1]-shelf)>1e-8:stations.append(shelf)
+    shelf_rows=[];gain=0.
+    x0,x1=rows[1][0][0],rows[1][1][0]
+    for dist in stations:
+        yy=y0+f*dist
+        offset=max(0.,f*(upper-yy))
+        old=roof+rail_h-R+math.sqrt(max(0.,R*R-offset*offset))
+        top=max(old,arch(dist))
+        gain=max(gain,top-old)
+        # Embed inside the original rail: the original lower/side walls
+        # stay the same even on the curved part of the upright.
+        bottom=old-min(.28,rail_h*.45)
+        shelf_rows.append([(x0,yy,bottom),(x1,yy,bottom),
+                           (x1,yy,top),(x0,yy,top)])
+    return reinforced,shelf_rows if gain>.005 else []
+
+
 def frame_ladder_embedded_end(p,key,start,end,z,h,slot=0):
+    if suspended_battery_holder(p) and slot==0:
+        rows,_=suspended_corner_sections(p,key,start,end,z,h)
+        return tuple((rows[-1][0][i]+rows[-1][1][i])/2 for i in range(2))
     return frame_ladder_terminal(p,key,start,end,z,h,slot=slot)[1]
 
 
 def frame_ladder_ramp_footprints(p,key,start,end,z=None,h=None,slot=0):
     """Constant-width footprint of the direct transition."""
+    if suspended_battery_holder(p) and slot==0:
+        if z is None or h is None:z,h=frame_ladder_landing_height(p,slot)
+        rows,_=suspended_corner_sections(p,key,start,end,z,h)
+        return [[row[0][:2] for row in rows]+[row[1][:2] for row in reversed(rows)]]
     root,outer,(nx,ny),bands=frame_ladder_transition(p,key,start,end,slot)
     w=frame_ladder_width(p,key,start,end,slot)/2
     if z is not None and h is not None:end=frame_ladder_embedded_end(p,key,start,end,z,h,slot)
@@ -2240,13 +2452,13 @@ def frame_ladder_anchor_depth(p):
 
 
 def battery_band_width(p):
-    if frame_battery_holder(p):return p.battery_frame_rung
+    if duct_ladder_holder(p):return p.battery_frame_rung
     if open_battery_holder(p):return p.battery_open_width
     return p.battery_ladder_band if compact_battery_holder(p) else p.battery_band
 
 
 def battery_band_spacing(p):
-    if frame_battery_holder(p):return p.battery_frame_spacing
+    if duct_ladder_holder(p):return p.battery_frame_spacing
     if open_battery_holder(p):return p.battery_open_spacing
     return p.battery_ladder_spacing if compact_battery_holder(p) else p.battery_spacing
 
@@ -2257,33 +2469,365 @@ def battery_stations(p):
 
 
 def battery_retaining_bands(p):
-    """All full-height U bands (centre Y, axial width)."""
+    """Transverse retaining bands (flat floor rungs for the stepped ladder)."""
     lo,hi=battery_stations(p);b=battery_band_width(p)
-    if not (open_battery_holder(p) or frame_battery_holder(p)):return [(lo,b),(hi,b)]
-    n=max(2,min(5,int(p.battery_frame_count if frame_battery_holder(p) else p.battery_open_count)))
+    if not (open_battery_holder(p) or duct_ladder_holder(p)):return [(lo,b),(hi,b)]
+    if suspended_battery_holder(p):
+        sl,sr=suspended_step_bounds(p)
+        # Measure the end bars from the lower bend, rather than from the
+        # beginning of the flat floor. Keep the requested full top width.
+        lo=sl+b/2
+        hi=sr-b/2
+        try:
+            lo-=suspended_lower_bar_reach(p,-1)
+            hi+=suspended_lower_bar_reach(p,1)
+        except ValueError:
+            # Validation / the exact profile builder reports invalid steps.
+            pass
+    n=max(2,min(5,int(p.battery_frame_count if duct_ladder_holder(p) else p.battery_open_count)))
     return [(lo+(hi-lo)*i/(n-1),b) for i in range(n)]
 
 
-def frame_ladder_top_bars(p):
-    """Independent upper retaining bars with axial battery insertion."""
-    if not frame_battery_holder(p):return []
+def suspended_min_bend_run(p):
+    # A two-bend stair has centreline radius of half its axial run.
+    # Reserve 0.1 mm inside radius rather than allowing a nearly sharp edge.
+    return p.battery_suspended_rail_h+.2
+
+
+def suspended_effective_inset(p):
+    """Fit the lower bars between the rounded rises without narrowing them.
+
+    Preserve the saved nominal inset whenever possible. A wider upper or
+    lower bar (or more upper bars) can otherwise run into the constant-
+    thickness bend. Move the lower end stations inward only as much as
+    necessary, keeping the full crossbar widths and an exact bend radius.
+    The general rung-spacing validation still requires an open floor gap.
+    """
+    b=battery_band_width(p)
+    w=p.battery_frame_top_width if p.battery_frame_top_count else b
+    shift=max(0.,(w-b)/2)
+    per_end=max(1,(p.battery_frame_top_count+1)//2)
+    gap=max(.08,p.extrusion*.25)
+    min_inset=b/2+shift+w/2+(per_end-1)*(w+gap)+suspended_min_bend_run(p)
+    return max(p.battery_suspended_inset,min_inset)
+
+
+def suspended_step_bounds(p):
+    """Flat lower-rail tangent stations before the rounded rises."""
+    lo,hi=battery_stations(p);b=battery_band_width(p)
+    inset=suspended_effective_inset(p)
+    return lo+inset-b/2,hi-inset+b/2
+
+
+def suspended_end_station(p,f):
+    """Centre and width of the outer upper crossbar or unbarred end landing."""
+    lo,hi=battery_stations(p);b=battery_band_width(p)
+    w=p.battery_frame_top_width if p.battery_frame_top_count else b
+    inset=max(0.,(w-b)/2)
+    return (hi-inset if f>0 else lo+inset),w
+
+
+def suspended_end_face(p,f):
+    y,w=suspended_end_station(p,f)
+    return y+f*w/2
+
+
+def suspended_end_inner(p,f):
+    y,w=suspended_end_station(p,f)
+    bars=[(yy,ww) for yy,ww in suspended_flat_top_bars(p) if f*(yy-p.battery_y)>0]
+    return (min(bars,key=lambda v:f*v[0])[0]-f*w/2) if bars else y-f*w/2
+
+
+def suspended_bend_geometry(p,f):
+    """Lower flat tangent, upper flat tangent, centreline radius and bend angle."""
+    sl,sr=suspended_step_bounds(p)
+    lower=sr if f>0 else sl;upper=suspended_end_inner(p,f)
+    h=p.battery_suspended_rail_h
+    H=battery_top(p)+p.battery_clearance-battery_floor(p)
+    if H<=h+.02:raise ValueError('Side rail height must leave room for the rounded rise.')
+    D=f*(upper-lower)
+    r=min(D,H)/2
+    if r<=h/2+.01:
+        raise ValueError('Rounded step needs space between the upper and lower crossbars. Increase lower step inset or reduce crossbar/rail height.')
+    if D<=H:theta=math.pi/2
+    else:
+        lo,hi=0.,math.pi/2
+        for _ in range(48):
+            mid=(lo+hi)/2
+            if D*math.sin(mid)-H*math.cos(mid)-2*r*(1-math.cos(mid))>0:hi=mid
+            else:lo=mid
+        theta=(lo+hi)/2
+    return lower,upper,r,theta
+
+
+def suspended_lower_bar_reach(p,f):
+    """End rung reaches into the rounded foot, without an overhanging box.
+
+    The outside follows the lower rail's outside bend. At thin floor
+    settings the bar ends at the furthest point on that curve that
+    leaves a real edge thickness, rather than a zero-thickness feather.
+    """
+    _,_,r,theta=suspended_bend_geometry(p,f)
+    R=r+p.battery_suspended_rail_h/2
+    height=battery_floor_thickness(p)
+    # Reserve material at the end of the bar; the rest of the rung
+    # retains its requested planar top and nominal stock thickness.
+    tip=min(.2,height*.25)
+    angle=min(theta,math.acos(max(-1.,min(1.,1-(height-tip)/R))))
+    return R*math.sin(angle)
+
+
+def suspended_lower_bar_profile(p,cy,w,drop=0.):
+    """Closed YZ profile: planar battery-contact face, rounded outer foot.
+
+    Clip the lower curve to the crossbar's exact selected top width,
+    sharing the rail's circular profile wherever the rung spans a bend.
+    Interior rungs stay rectangular.
+    """
+    floor=battery_floor(p)-drop
+    top=floor+battery_floor_thickness(p)
+    y0,y1=cy-w/2,cy+w/2
+    sl,sr=suspended_step_bounds(p)
+    segments=[]
+    def line(a,b):
+        if math.dist(a,b)>1e-8:segments.append((a,b))
+    def boundary(f,a,b):
+        lower,_,r,_=suspended_bend_geometry(p,f)
+        R=r+p.battery_suspended_rail_h/2
+        def angle(y):return math.asin(max(0.,min(1.,f*(y-lower)/R)))
+        q0,q1=angle(a),angle(b)
+        def pt(q):return (lower+f*R*math.sin(q),floor+R*(1-math.cos(q)))
+        if abs(q1-q0)>1e-9:segments.append((pt(q0),pt((q0+q1)/2),pt(q1)))
+    if y0<sl:
+        boundary(-1,y0,min(y1,sl))
+    if min(y1,sr)>max(y0,sl):
+        line((max(y0,sl),floor),(min(y1,sr),floor))
+    if y1>sr:
+        boundary(1,max(y0,sr),y1)
+    if not segments:raise ValueError('Lower crossbar has no valid rail landing.')
+    start,end=segments[0][0],segments[-1][-1]
+    line(end,(y1,top))
+    line((y1,top),(y0,top))
+    line((y0,top),start)
+    return segments
+
+
+def suspended_step_profile(p,drop=0.,outer_ends=None):
+    """Closed YZ outline with reinforced concave stair transitions.
+
+    Preserve both convex outside curves and the rail end stations; only
+    the inside corners are filled with tangent, asymmetric Bézier fillets.
+    The upper underside has the longer transition down the riser and the
+    lower inside corner has a more compact fillet into the floor rail.
+    """
+    floor=battery_floor(p)-drop;roof=battery_top(p)+p.battery_clearance-drop
+    h=p.battery_suspended_rail_h;H=roof-floor
+    sl,sr=suspended_step_bounds(p)
+    def quadratic_as_cubic(a,k,b):
+        # Exact quadratic Bézier expressed as cubic poles. Four points
+        # are controls, not interpolation points; a smooth exact tangent
+        # at each straight landing is retained in the CAD wire.
+        return (a,tuple(a[i]+2*(k[i]-a[i])/3 for i in range(2)),
+                  tuple(b[i]+2*(k[i]-b[i])/3 for i in range(2)),b)
+    def outward(f,offset):
+        lower,upper,r,theta=suspended_bend_geometry(p,f)
+        z0=floor+h/2;z1=roof+h/2
+        def arc1(q):return (lower+f*(r-offset)*math.sin(q),z0+r-(r-offset)*math.cos(q))
+        def arc2(q):return (upper-f*(r+offset)*math.sin(q),z1-r+(r+offset)*math.cos(q))
+        a,m,b=arc1(0.),arc1(theta/2),arc1(theta)
+        c,n,d=arc2(theta),arc2(theta/2),arc2(0.)
+        e=(suspended_end_face(p,f),z1+offset)
+        lower_curve=(a,m,b);upper_curve=(c,n,d)
+        run=math.dist(b,c)
+        rho=r-h/2
+        setback=rho*math.tan(theta/2)
+        ux,uz=f*math.cos(theta),math.sin(theta)
+        if run>.02:
+            if offset>0:
+                # The inside at the lower step: fill the small re-entrant
+                # corner with a compact blend onto the horizontal floor.
+                flat_extension=min(max(0.,(sr-sl)*.22),max(.3,h*.75))
+                rise_extension=min(run*.32,max(.3,h*.9))
+                k=(a[0]+f*setback,a[1])
+                a=(k[0]-f*(setback+flat_extension),k[1])
+                b=(k[0]+ux*(setback+rise_extension),k[1]+uz*(setback+rise_extension))
+                lower_curve=quadratic_as_cubic(a,k,b)
+            else:
+                # The upper underside: a longer, vertically stretched
+                # blend reaches down the riser while remaining tangent
+                # to the original battery-facing shelf and fixed root.
+                shelf=max(0.,f*(e[0]-upper))
+                flat_extension=min(shelf*.94,max(h*1.35,H*.30))
+                rise_extension=min(run*.64,max(h*1.7,H*.45))
+                k=(d[0]-f*setback,d[1])
+                c=(k[0]-ux*(setback+rise_extension),k[1]-uz*(setback+rise_extension))
+                d=(k[0]+f*(setback+flat_extension),k[1])
+                upper_curve=quadratic_as_cubic(c,k,d)
+        if offset>0 and outer_ends and outer_ends.get(f):
+            # The existing outside duct arch remains exactly as before.
+            points=outer_ends[f]
+            return [lower_curve,(b,c),tuple([c]+list(points[1:]))]
+        return [lower_curve,(b,c),upper_curve,(d,e)]
+    def reverse(segs):return [tuple(reversed(seg)) for seg in reversed(segs)]
+    def boundary(offset):
+        rear=outward(-1,offset);front=outward(1,offset)
+        return reverse(rear)+[(rear[0][0],front[0][0])]+front
+    low=boundary(-h/2);high=boundary(h/2)
+    segments=low+[(low[-1][-1],high[-1][-1])]+reverse(high)+[(high[0][0],low[0][0])]
+    return [seg for seg in segments if math.dist(seg[0],seg[-1])>1e-8]
+
+
+
+def suspended_flat_top_bars(p):
+    """Nominal flat stations define the upper tangents and fixed duct roots.
+
+    Keep these independent of the inward shift of the finished crossbars
+    (which is calculated from the exact bends at these stations).
+    """
     n=p.battery_frame_top_count
     if n<=0:return []
     lo,hi=battery_stations(p);w=p.battery_frame_top_width
+    b=battery_band_width(p)
+    inset=max(0.,(w-b)/2)
+    lo+=inset;hi-=inset
+    sl,sr=suspended_step_bounds(p)
+    rear,front=n//2,n-n//2
+    bars=[]
+    min_run=suspended_min_bend_run(p)
+    for count,outer,inner,direction in ((rear,lo,sl-min_run-w/2,1),(front,hi,sr+min_run+w/2,-1)):
+        if not count:continue
+        travel=direction*(inner-outer)
+        if travel<-1e-8 or (count>1 and travel<=w*(count-1)+1e-8):
+            raise ValueError('Top crossbars do not fit on the raised end steps. Increase the step inset or reduce the bar count/width.')
+        bars.extend((outer+(inner-outer)*i/max(1,count-1),w) for i in range(count))
+    return sorted(bars)
+
+
+def suspended_upper_bar_reach(p,f):
+    """Inward reach of the actual outside rail at the bar's bottom plane.
+
+    Independent of the selected upper stock height: intersect the
+    descending side-rail profile with the original battery roof datum.
+    The CAD builder repeats this intersection on its exact spline face.
+    """
+    lower,upper,r,theta=suspended_bend_geometry(p,f)
+    h=p.battery_suspended_rail_h
+    floor=battery_floor(p);roof=battery_top(p)+p.battery_clearance
+    R=r+h/2
+    y0=upper-f*R*math.sin(theta)
+    z0=roof+h-R*(1-math.cos(theta))
+    if roof<z0-1e-9:
+        # The bottom plane crosses the straight section of the rise.
+        r_inner=r-h/2
+        y_start=lower+f*r_inner*math.sin(theta)
+        z_start=floor+h/2+r-r_inner*math.cos(theta)
+        q=max(0.,min(1.,(roof-z_start)/(z0-z_start)))
+        return f*(upper-(y_start+(y0-y_start)*q))
+    base=R*math.sin(min(theta,math.acos(max(-1.,min(1.,1-h/R)))))
+    reaches=[]
+    # The arch can extend the silhouette farther inward than the
+    # original circular bend. Use the common available reach at both
+    # rail ends, preserving the transverse bar's symmetry.
+    try:
+        for key,start,end,z,th,slot in frame_ladder_anchors(p):
+            if slot or (1 if key.startswith('F') else -1)!=f:continue
+            rows,_=suspended_corner_sections(p,key,start,end,z,th)
+            _,_,_,_,_,_,_,az,shelf,_,L,end_z=suspended_corner_arch_landmarks(p,key,rows)
+            reach=base
+            if end_z>roof and end_z>az and L>0 and shelf>0:
+                v=max(0.,min(1.,(roof-az)/(end_z-az)))
+                travel=L*(1-math.sqrt(max(0.,1-v*v)))
+                if travel<=shelf:reach=max(base,R*math.sin(theta)-travel)
+            reaches.append(reach)
+    except ValueError:
+        pass
+    return min(reaches,default=base)
+
+
+def suspended_upper_bar_profile(p,cy,w,drop=0.):
+    """Flat rectangular crossbar section, positioned at the upper bend.
+
+    This is the flat stock before trimming the inward edge against the
+    descending rail. The bottom width, height setting and battery-facing
+    datum are independent of rail height.
+    """
+    roof=battery_top(p)+p.battery_clearance-drop
+    top=roof+suspended_upper_thickness(p)
+    y0,y1=cy-w/2,cy+w/2
+    pts=[(y0,roof),(y1,roof),(y1,top),(y0,top),(y0,roof)]
+    return list(zip(pts,pts[1:]))
+
+
+def suspended_upper_bar_movement(p,bars,reaches=None):
+    """Innermost bar indices, bend reach and maximum outward travel.
+
+    Original shelf tangents, outer bars and duct roots never move. Keep
+    a positive gap to an additional outer bar, or stop at the rail end.
+    """
+    movement=[]
+    gap=max(.08,p.extrusion*.25)
+    for f in (-1,1):
+        ids=sorted((i for i,(y,w) in enumerate(bars) if f*(y-p.battery_y)>0),
+                   key=lambda i:f*bars[i][0])
+        if not ids:continue
+        i=ids[0];y,w=bars[i]
+        try:reach=reaches[f] if reaches is not None and f in reaches else suspended_upper_bar_reach(p,f)
+        except ValueError:reach=0.
+        outer_edge=f*y-reach+w/2
+        limit=f*suspended_end_face(p,f)-outer_edge
+        if len(ids)>1:
+            y2,w2=bars[ids[1]]
+            limit=min(limit,f*y2-w2/2-gap-outer_edge)
+        movement.append((i,f,reach,max(0.,limit)))
+    return movement
+
+
+def suspended_upper_offset_limit(p):
+    """Common available travel on the two ends of the suspended holder."""
+    if not suspended_battery_holder(p) or p.battery_frame_top_count<=0:return 0.
+    try:return min((v[3] for v in suspended_upper_bar_movement(p,suspended_flat_top_bars(p))),default=0.)
+    except ValueError:return 0.
+
+
+def suspended_upper_effective_offset(p):
+    return min(max(0.,p.battery_suspended_upper_offset),suspended_upper_offset_limit(p))
+
+
+def frame_ladder_top_bars(p,reaches=None):
+    """Independent upper retaining bars with axial battery insertion."""
+    if not duct_ladder_holder(p):return []
+    n=p.battery_frame_top_count
+    if n<=0:return []
+    if suspended_battery_holder(p):
+        bars=suspended_flat_top_bars(p)
+        # Default alignment at the downward bend. The user's positive
+        # offset moves those bars outward by the same physical distance.
+        # Extra outer bars and the rail tangents remain fixed.
+        movement=suspended_upper_bar_movement(p,bars,reaches)
+        offset=min(max(0.,p.battery_suspended_upper_offset),min((v[3] for v in movement),default=0.))
+        for i,f,reach,limit in movement:
+            y,w=bars[i]
+            bars[i]=(y+f*(offset-reach),w)
+        return sorted(bars)
+    lo,hi=battery_stations(p);w=p.battery_frame_top_width
     # Keep upper rungs within the rail-end envelope, even when wider than the floor rungs.
-    inset=max(0.,(w-battery_band_width(p))/2)
+    b=battery_band_width(p)
+    inset=max(0.,(w-b)/2)
     lo+=inset;hi-=inset
     if n==1:return [(p.battery_y,w)]
     return [(lo+(hi-lo)*i/(n-1),w) for i in range(n)]
 
 
 def battery_ladder_footprints(p):
-    """Extra floor members, contained inside the end band envelope."""
-    if not (compact_battery_holder(p) or frame_battery_holder(p)):return []
+    """Continuous side-rail footprints at the floor or roof, depending on style."""
+    if not (compact_battery_holder(p) or duct_ladder_holder(p)):return []
     a=p.battery_w/2+p.battery_clearance;t=p.battery_wall
     lo,hi=battery_stations(p)
     def rect(x0,x1,y0,y1):return [(x0,y0),(x1,y0),(x1,y1),(x0,y1)]
-    # Full wall-width lower rails connect both end loops and the optional rung.
+    # Stepped rails span both elevations; their top-view footprint is continuous.
+    if suspended_battery_holder(p):
+        lo=suspended_end_face(p,-1);hi=suspended_end_face(p,1)
+    # Full wall-width rails connect both end loops and any interior rungs.
     result=[rect(-a-t,-a,lo,hi),rect(a,a+t,lo,hi)]
     if compact_battery_holder(p) and p.battery_ladder_middle:
         h=p.battery_ladder_rung/2
@@ -2295,24 +2839,40 @@ def battery_band_footprints(p):
     a=p.battery_w/2+p.battery_clearance+p.battery_wall
     return [[(-a,cy-b/2),(a,cy-b/2),(a,cy+b/2),(-a,cy+b/2)] for cy,b in battery_retaining_bands(p)+frame_ladder_top_bars(p)] + battery_ladder_footprints(p)
 
+def battery_floor_thickness(p):
+    """Lower crossbar stock, keeping the battery fit and floor datum separate."""
+    if suspended_battery_holder(p) and p.battery_suspended_lower_h>0:
+        return p.battery_suspended_lower_h
+    return p.battery_wall
+
+
+def suspended_upper_thickness(p):
+    return p.battery_suspended_upper_h
+
+
 def battery_floor(p):
     """Exterior holder floor; optionally follows the motor pads."""
     if p.battery_enabled and p.battery_align_motor_pads:return pad_bottom(p)
-    return _nominal_battery_top(p)-p.battery_h-p.battery_clearance-p.battery_wall
+    return _nominal_battery_top(p)-p.battery_h-p.battery_clearance-battery_floor_thickness(p)
 
 
 def battery_top(p):
     if p.battery_enabled and p.battery_align_motor_pads:
-        return battery_floor(p)+p.battery_wall+p.battery_clearance+p.battery_h
+        return battery_floor(p)+battery_floor_thickness(p)+p.battery_clearance+p.battery_h
     return _nominal_battery_top(p)
 
 
+def ladder_root_z(p,slot=0):
+    """Fixed holder-side datum; corner anchors join the raised end steps."""
+    return battery_top(p)+p.battery_clearance if suspended_battery_holder(p) and slot==0 else battery_floor(p)
+
+
 def _nominal_battery_top(p):
-    return -(p.battery_tab_h if not frame_battery_holder(p) or battery_mounts(p) else 0.)-p.battery_head_gap-p.battery_clearance
+    return -(p.battery_tab_h if not duct_ladder_holder(p) or battery_mounts(p) else 0.)-p.battery_head_gap-p.battery_clearance
 
 def battery_mounts(p):
     """The only fastener axes are the original AIO mounting axes."""
-    return {k:xy for k,xy in posts(p).items() if getattr(p,"battery_frame_aio_"+k.lower())} if frame_battery_holder(p) else posts(p)
+    return {k:xy for k,xy in posts(p).items() if getattr(p,"battery_frame_aio_"+k.lower())} if duct_ladder_holder(p) else posts(p)
 
 def battery_web(p):
     """Flat mounting web on the underside: two rails and arms to AIO posts.
@@ -2323,7 +2883,7 @@ def battery_web(p):
     width=p.battery_wall
     # The U bands already join the rails across the battery. Do not add
     # redundant crossbars across the opening or rail ends beyond the bands.
-    links=[] if frame_battery_holder(p) else [((-a,lo),(-a,hi),width),((a,lo),(a,hi),width)]
+    links=[] if duct_ladder_holder(p) else [((-a,lo),(-a,hi),width),((a,lo),(a,hi),width)]
     for x,y in battery_mounts(p).values():
         yy=max(lo,min(hi,y))
         # For a post on the centreline attach symmetrically to both rails.
@@ -2369,7 +2929,7 @@ def battery_reinforcement_layers(p):
     embedded halfway into the bands, including the underside corners.
     Thickness remains limited to the wall depth to preserve the battery fit.
     """
-    if frame_battery_holder(p):return []
+    if duct_ladder_holder(p):return []
     a=p.battery_w/2+p.battery_clearance;t=p.battery_wall
     floor=battery_floor(p)
     bands=battery_retaining_bands(p)
@@ -2826,7 +3386,7 @@ def _validation_result(p):
             for i,(a,b,w1,w2,bend,h,rib) in enumerate(bs):
                 if i>=n and not any(k in MOTORS for k in (p.links[i-n]['start'],p.links[i-n]['end'])):continue
                 q=support_context(p,i) if i<n else p
-                tops.append(h+(q.rib_h if rib and q.rib_width>0 else 0))
+                tops.append(max(h,p.motor_pad_h)+(q.rib_h if rib and q.rib_width>0 else 0))
         else:
             tops=[pad_bottom(p)+p.motor_pad_h]
             for i,(beam,z1,z2,h2) in enumerate(beam_specs(p)):
@@ -2907,9 +3467,34 @@ def _validation_result(p):
             if spacing<=band*(max(2,p.battery_open_count)-1):
                 errors.append('Open rung cradle needs an open gap between every retaining strap.')
             if min(band,p.battery_wall)<p.extrusion:warnings.append('Open rung cradle has members thinner than one extrusion path.')
-        if frame_battery_holder(p):
+        if duct_ladder_holder(p):
             if not (.5<=band<=20 and 1<=spacing<=100 and p.battery_frame_count in (2,3,4,5) and 0<=p.battery_frame_lip<=10 and .5<=p.battery_frame_anchor_width<=8 and .5<=p.battery_frame_anchor_height<=12 and 0<=p.battery_frame_anchor_z<=45):errors.append('Invalid frame ladder dimensions.')
-            if spacing<=band*(max(2,p.battery_frame_count)-1):errors.append('Frame ladder needs a gap between floor rungs.')
+            rung_spacing=spacing
+            if suspended_battery_holder(p):
+                low,high=suspended_step_bounds(p)
+                floor_bands=battery_retaining_bands(p)
+                rung_spacing=floor_bands[-1][0]-floor_bands[0][0] if low<high else 0.
+            if rung_spacing<=band*(max(2,p.battery_frame_count)-1):
+                errors.append('Ladder needs a gap between floor rungs. Increase ladder spacing or reduce the crossbar widths/count or step inset.' if suspended_battery_holder(p) else 'Ladder needs a gap between floor rungs. Increase spacing or reduce the floor-rung inset, width or count.')
+            if suspended_battery_holder(p):
+                if not (0<=p.battery_suspended_inset<=50 and .3<=p.battery_suspended_rail_h<=10):
+                    errors.append('Invalid suspended ladder rail height or floor-rung inset.')
+                if p.battery_suspended_lower_h!=0 and not .3<=p.battery_suspended_lower_h<=10:
+                    errors.append('Lower crossbar height must be 0 (match wall) or 0.3–10 mm.')
+                if not .3<=p.battery_suspended_upper_h<=10:
+                    errors.append('Upper crossbar height must be 0.3–10 mm.')
+                if not 0<=p.battery_suspended_upper_offset<=50:
+                    errors.append('Upper crossbar outward offset must be 0–50 mm.')
+                if p.battery_frame_top_count and p.battery_suspended_upper_offset>suspended_upper_offset_limit(p)+1e-7:
+                    warnings.append(f'Upper crossbar outward offset limited to {suspended_upper_offset_limit(p):.2f} mm to keep the bar on the rail and clear of other bars.')
+                fitted=suspended_effective_inset(p)
+                if fitted>p.battery_suspended_inset+1e-7:
+                    warnings.append(f'Lower step inset automatically increased to {fitted:.2f} mm to keep the specified crossbar widths and rounded rise.')
+                if min(battery_floor_thickness(p),suspended_upper_thickness(p) if p.battery_frame_top_count else battery_floor_thickness(p))<p.extrusion:
+                    warnings.append('A Suspended ladder crossbar is thinner than one extrusion path.')
+                if p.battery_suspended_rail_h<p.extrusion:warnings.append('Stepped ladder rail is thinner than one extrusion path.')
+                if p.battery_suspended_rail_h>=battery_top(p)+p.battery_clearance-battery_floor(p):
+                    errors.append('Stepped ladder rail thickness must leave a gap between the upper and lower levels.')
             if not (.5<=p.battery_frame_corner_h<=12 and 0<=p.battery_frame_corner_z<=45):errors.append('Invalid corner strut landing dimensions.')
             for slot in range(min(2,max(0,int(p.battery_frame_anchor_count)))):
                 h=p.battery_frame_corner_h if slot==0 else p.battery_frame_anchor_height
@@ -2920,9 +3505,9 @@ def _validation_result(p):
                     warnings.append(f'{name} strut attachment height is limited to {limit:.2f} mm above the lower rim to clear the duct lip/top. Reduce duct-end thickness for more travel.')
             if p.battery_frame_top_count not in range(6) or not .5<=p.battery_frame_top_width<=20:errors.append('Invalid upper ladder rung dimensions.')
             if p.battery_frame_top_count and p.battery_frame_top_width>spacing+band:errors.append('Upper rung exceeds ladder length.')
-            if p.battery_frame_top_count>1 and spacing-max(0.,p.battery_frame_top_width-band)<=p.battery_frame_top_width*(p.battery_frame_top_count-1):errors.append('Frame ladder needs a gap between upper rungs.')
+            if not suspended_battery_holder(p) and p.battery_frame_top_count>1 and spacing-max(0.,p.battery_frame_top_width-band)<=p.battery_frame_top_width*(p.battery_frame_top_count-1):errors.append('Frame ladder needs a gap between upper rungs.')
             if p.battery_frame_top_count and p.battery_frame_top_width<p.extrusion:warnings.append('Upper ladder rung is thinner than one extrusion path.')
-            if p.battery_frame_lip>p.battery_h:errors.append('Frame ladder side lip must not exceed battery height.')
+            if frame_battery_holder(p) and p.battery_frame_lip>p.battery_h:errors.append('Frame ladder side lip must not exceed battery height.')
             if min(band,p.battery_wall,p.battery_frame_anchor_width)<p.extrusion:warnings.append('Frame ladder has members thinner than one extrusion path.')
             if not isinstance(p.battery_frame_anchor_count,int) or not 1<=p.battery_frame_anchor_count<=3:
                 errors.append('Use one to three duct anchors per motor.')
@@ -2932,7 +3517,10 @@ def _validation_result(p):
                 elif any(abs(a-b)<1 for i,a in enumerate(angles) for b in angles[i+1:]):errors.append('Frame ladder duct attachment angles must differ by at least 1 degree.')
                 else:
                     try:
+                        if suspended_battery_holder(p):suspended_step_profile(p)
                         for key,start,end,z,h,slot in frame_ladder_anchors(p):
+                            if suspended_battery_holder(p) and p.battery_align_motor_pads and z<battery_floor(p)-1e-7:
+                                raise ValueError('Suspended ladder duct landing extends below the aligned holder floor.')
                             frame_ladder_embedded_end(p,key,start,end,z,h,slot)
                         if len(angles)>1 and min(abs(a-b) for i,a in enumerate(angles) for b in angles[i+1:])<math.degrees(p.battery_frame_anchor_width/guard_radii_at(p,guard_bottom(p)+p.guard_height/2)[1]):
                             warnings.append('Some battery duct landings may merge. Increase their angular separation for distinct supports.')

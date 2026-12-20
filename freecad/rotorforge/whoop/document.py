@@ -365,16 +365,11 @@ def toggle_references(settings):
 
 
 def export(settings,destination,step=True,stl=True,json_file=True):
-    from pathlib import Path
-    from ..export_naming import project_name
+    from ..export_naming import create_export_folder
     parts=components(settings)
     body=parts.get('WhoopBody')
     if body is None or body.Shape.isNull():raise ValueError('No printable frame body found.')
-    folder=Path(destination)/project_name(settings.Document)
-    try:
-        folder.mkdir()
-    except FileExistsError:
-        raise ValueError(f'Export folder already exists: {folder}. Choose a different destination or move the existing export first. No files have been overwritten.') from None
+    folder=create_export_folder(destination,settings.Document)
     for role,obj in parts.items():
         if not printable(role) or obj.Shape.isNull():continue
         shape=print_orientation(obj.Shape) if role.startswith('WhoopBatteryHolder') else obj.Shape
