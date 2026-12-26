@@ -2,7 +2,7 @@
 from . import parameters as model
 from .geometry import build_assembly, print_orientation
 
-def printable(role):return role in ('WhoopBody','WhoopCanopy') or role.startswith('WhoopBatteryHolder')
+def printable(role):return role in ('WhoopBody','WhoopCanopy','WhoopCradle') or role.startswith('WhoopBatteryHolder')
 
 from .finishes import COLOURS, printed_finish, motor_finish, prop_finish
 
@@ -76,7 +76,7 @@ def component_label(role,p):
     return {'WhoopBody':'Printed frame body','WhoopAIO':'AIO PCB' if p.detail_aio else 'AIO envelope',
             'WhoopBattery':'Battery' if p.detail_battery else 'Battery envelope',
             'WhoopBatteryHolder':'Battery holder — shared AIO mount','WhoopBatteryHolderFront':'Battery holder — front',
-            'WhoopBatteryHolderRear':'Battery holder — rear','WhoopCanopy':'FPV camera canopy',
+            'WhoopBatteryHolderRear':'Battery holder — rear','WhoopCanopy':'FPV camera canopy','WhoopCradle':'Camera cradle — left, right, front',
             'WhoopCamera':'FPV camera','WhoopAntenna':'VTX antenna','WhoopCameraScrews':'Camera mounting screws',
             'WhoopAIOFasteners':'AIO / canopy screws' if model.top_fastening(p) else 'AIO mounting screws and nuts', 'WhoopHolderScrews':'Battery holder screws'}.get(role,role.removeprefix('Whoop'))
 
@@ -119,7 +119,11 @@ def _organise_categories(settings,group):
         if created:
             folder=settings.Document.addObject('App::DocumentObjectGroup','Whoop'+label.replace(' ', '')+'Group')
             folder.Label=label
-            folder.addProperty('App::PropertyLink','WhoopSource','RotorForge').WhoopSource=settings
+            # In FreeCAD 1.0 an ordinary link on a folder can claim the settings
+            # as a second group member. This is only an ownership lookup.
+            import FreeCAD as App
+            link_type='App::PropertyLinkHidden' if App.Version()[:2]==['1','0'] else 'App::PropertyLink'
+            folder.addProperty(link_type,'WhoopSource','RotorForge').WhoopSource=settings
             folder.addProperty('App::PropertyString','WhoopCategory','RotorForge').WhoopCategory=label
             folder.setEditorMode('WhoopSource',1);folder.setEditorMode('WhoopCategory',1)
             group.addObject(folder)
@@ -290,6 +294,7 @@ def update_print_metadata(settings,p):
     existing=components(settings)
     roles={'WhoopBody'}
     if p.canopy_style!='None':roles.add('WhoopCanopy')
+    if p.canopy_style==model.SPLIT_CANOPY:roles.add('WhoopCradle')
     if p.battery_enabled and not model.integrated_battery_holder(p):roles.add('WhoopBatteryHolder')
     parts={role:obj for role,obj in existing.items() if printable(role)}
     if set(parts)!=roles:return False
@@ -373,7 +378,7 @@ def export(settings,destination,step=True,stl=True,json_file=True):
     for role,obj in parts.items():
         if not printable(role) or obj.Shape.isNull():continue
         shape=print_orientation(obj.Shape) if role.startswith('WhoopBatteryHolder') else obj.Shape
-        if role=='WhoopCanopy':
+        if role in ('WhoopCanopy','WhoopCradle'):
             import FreeCAD as App
             shape=shape.copy();bb=shape.BoundBox;shape.translate(App.Vector(-bb.XMin,-bb.YMin,-bb.ZMin))
         if step:shape.exportStep(str(folder/(role+'.step')))

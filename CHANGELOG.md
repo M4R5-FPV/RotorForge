@@ -1,3 +1,97 @@
+## v1.2.68 — Flush camera cradle joints
+
+- The cradle plate follows the rear corners of both camera supports as camera width, lateral position and wall thickness change. The feet extend to the plate underside and meet the rear edge flush.
+- Press-fit guides retain their upper rounding. Screw supports taper from the rear edge to the lower mounting hole. The camera hole pattern and three AIO mounting points stay in place.
+
+## v1.2.67 — Adjustable camera screw supports
+
+- FPV → Camera → Screw support width widens both cradle uprights and their feet without moving the holes. Auto preserves the previous geometry. The minimum width accounts for hole diameter and extrusion width.
+- The setting applies to one or two screws per side. Cradle wall thickness remains separately adjustable under FPV → Canopy. The shell clearance check flags oversized supports during the CAD build.
+
+## v1.2.66 — Camera-specific cradles
+
+- FPV → Camera now selects the mounting method automatically. BETAFPV C04 and RunCam Racer Nano get one screw per side. DJI O4 + lens holder gets two per side. Other cameras retain the press-fit cradle. The three AIO mounting points remain unchanged.
+- Choose Side screws or Press fit to override Auto. Adjust hole clearance, offsets and spacing in camera coordinates. Zero spacing gives a single hole. The holes follow camera position and tilt. Check the estimated offsets and 1 mm screw head height against your hardware. Install the camera before fitting the shell.
+- Selecting a camera applies its dimensions and restores Auto. The centre can move up or rearward for clearance. The C04 body envelope excludes the projecting cable plug. Camera selection leaves the AIO settings intact. The combined preset selector and button have been removed.
+- Camera screw references and estimated weight follow the actual mounting pattern. Verify screw length and thread engagement before assembly.
+
+## v1.2.65 — Adjustable canopy fins
+
+- In FPV → Attachments, set the leading edge back from the front roof edge. Zero starts at the edge. Extend the root down the rear slope with a positive rear extension or stop short with a negative value.
+- Adjust front and rear widths separately. Twin fins also have a rear centre spacing control. Auto matches the front width and keeps the fins parallel.
+- The editor shows fitted dimensions and limits reach for the roof, rear vents, screw access and the angled VTX bore. The top view shows the fin outlines.
+
+## v1.2.64 — Stacked side openings
+
+- In FPV → Vents, choose one to three side rows, including the base. Openings per row controls the horizontal count. Existing designs start with one row.
+- Upper rows follow the panel taper and retain the base opening height. The gap between rows is at least 0.9 mm or two extrusion widths, whichever is larger. The editor displays the fitted count.
+- For Follow panel, Auto height shares the available space among rows. Set a manual height and lower the base to position the stack yourself.
+
+## v1.2.63 — Side window dimensions and placement
+
+- In FPV → Vents, Follow panel accepts a height and a front-to-back base length for each window. Auto retains the previous fit. The opening scale applies to both measurements.
+- Side offsets move the pattern on both sides together. Positive values move forward or up. The editor displays the fitted count, applied offsets and tapered window dimensions. Reduce the size to allow more travel.
+
+## v1.2.62 — Reinforced canopy mounting tabs
+
+- Two tapered supports connect the lower shell to each of the four mounting tabs. The centre stays open for the screw head or nut. The three-point cradle and mounting hole positions are unchanged.
+
+## v1.2.61 — Angled VTX bore, side windows and roof fins
+
+- FPV → VTX antenna sets the rear bore and antenna reference to 20–35° above horizontal. The default is 30°.
+- FPV → Vents accepts 0–5 openings per side and 0–5 on the rear. The fitted count reflects available space and antenna clearance. Follow panel creates tapered side windows with an adjustable inset.
+- FPV → Attachments adds an optional centre fin or twin fins. Set height and thickness. Fins print as part of the shell.
+
+## v1.2.60 — Vented shell options
+
+- The Whoop Editor offers the vented shell with its three-point cradle or no canopy. Earlier canopy styles map to the vented shell when loaded. Check camera dimensions and the 45° AIO mounting pattern before rebuilding. Antenna mounts from retired styles start disabled.
+- In FPV → Vents, choose the side and rear openings independently. Rounded slots, ellipses, rectangles and hexagons use length and width. Circles use diameter. Closed removes a group. Opening scale applies to both groups.
+- FPV → VTX antenna adds an optional horizontal hole centred on the rear panel. Set diameter and centre height above the underside of the cradle plate. The rear vents leave clearance for the hole by skipping nearby rows. The antenna reference follows the hole and is excluded from print exports.
+
+## v1.2.59 — Vented shell and three-point channel cradle
+
+- The Whoop Editor replaces the Teardrop option with a faceted shell with side and rear vents. Older Teardrop settings select the new style and retain their dimensions. Rebuild both parts together.
+- Load C03 vented shell • 30° restores the pictured geometry. The tilt setting regenerates the angled channels and lens opening. The cradle shares the left, right and front screws. Only the shell uses the rear screw.
+- Slide the camera down the open channels before fitting the shell. The flexible grip ribs project 0.15 mm per side. Check camera dimensions, printed grip, lens clearance and screw length before use.
+
+## v1.2.58 — Teardrop shell and camera cradle
+
+- The C03 Teardrop has a swept rear profile, smaller side vents and a flared skirt with rounded screw seats. Set opening scale to zero for closed sides.
+- The removable cradle uses tapered arms and wider curved supports. Its flat tabs share the left, right and front screws. Only the shell uses the rear screw. Side clearance adjusts hood width and screw seat allowance.
+- Rebuild both parts together. Fit the camera from the rear and align the lens through the shell before seating the tabs. Verify barrel fit, screw length and field of view on hardware.
+
+## v1.2.57 — Closed teardrop nose
+
+- The front encloses the camera sleeve and lower support. A circular lens opening follows camera tilt and barrel diameter, with extra clearance below the lens for assembly.
+- The three-point cradle is unchanged. Before mounting the canopy, fit the camera into its cradle. Bring the lens into the opening from behind and follow the optical axis forward, then lift the tabs into the mounting recesses. Check physical fit before tightening the shared screws.
+
+## v1.2.56 — Continuous teardrop shell
+
+- The teardrop roof flows into the mounting base around both sides, closing the secondary gaps under the side windows. The smaller side windows retain their adjustable opening scale.
+- The front wraps around the camera with a rounded sill and a brow that follows the lens angle. The separate left, right and front cradle, shared mounting holes and other canopy styles are unchanged.
+- Rebuild an existing teardrop design in the Whoop Editor to regenerate its shell. Check fit with the selected camera tilt before printing.
+
+## v1.2.55 — Teardrop shell and removable camera cradle
+
+- In Whoop Editor → FPV → Camera, select Teardrop shell + 3-point cradle for a 45° diamond AIO. Under FPV → Canopy, load the optional BETAFPV C03 30° starting dimensions. Adjust camera tilt, position, barrel fit, shell openings, cradle walls, tab thickness and recess clearance.
+- The shell uses four mounting points. The separate cradle shares the left, right and front screws through recessed tabs. The rear seat remains on the shell. Check actual fastener length and barrel fit before flight.
+- Export WhoopCanopy and WhoopCradle separately in STEP or STL. Both count towards canopy weight using the selected print density.
+- Keep the camera and other hardware as references. Seat the camera in the cradle from behind. Start the cradle slightly aft under the shell, bring the lens through the opening, then align the tabs and lift them into their pockets.
+
+## v1.2.54 — Three-lobed motor bore
+
+- Choose Round or Three-lobed under Whoop Editor → Motors → Motor mounting for three-hole mounts. The lobes rotate with the screw pattern. The bore diameter sets the clear central circle.
+- Remove motor alignment tabs and their landings from new and saved designs. Keep underside screw protection independent.
+
+## v1.2.53 — Individual AIO mounting platforms
+
+- Select front, rear, left and right platforms independently of board attachments in Electronics → Mounting platforms. Share platform width and height across selected posts. Migrate existing enabled platforms to their original locations.
+
+## v1.2.52 — Optional AIO mounting platforms
+
+- Add adjustable platforms beneath active AIO mounts in Whoop Editor → Electronics → Mounting. Width adds material around each post and along both sides of direct duct links. Height starts at the post base.
+- Follow edited link bends and widths, trim the platforms to the duct bores and retain the original screw holes. The option defaults to off.
+
 ## v1.2.51 — Suspended ladder landing and offset fix
 
 - Keep upper crossbars within the side rails so the corner connectors retain their full attachment area. Restore outward travel on the elevated end shelves.
@@ -129,10 +223,6 @@
 
 - Rebuild the frame-ladder battery-holder duct landing so the visible attachment stays flush with the duct wall instead of creating a separate box-like anchor block.
 - Preserve the embedded overlap inside the duct wall for strength and retain the existing holder-side attachment behaviour, angle controls and battery clearance.
-
-## v1.2.25 — Contour-fitting motor alignment tabs
-
-- Generate locating tabs from the stationary motor foot and configured screw-lug contour, with measured fit clearance, adjustable wall and angular span, and local full-thickness pad landings where needed. Keep the cable-facing gap, synchronize the 2D and hardware previews, and validate tab height against the stationary foot thickness. Existing frames without tabs are unchanged.
 
 ## v1.2.24 — Fixed battery holder attachment stations
 

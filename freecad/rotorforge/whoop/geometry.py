@@ -712,7 +712,7 @@ def _clean_exterior_ducts(p,body):
     lo=model.guard_bottom(p);hi=lo+p.guard_height
     if model.underside_joint(p):return body  # intact guards and pre-trimmed structural components
     else:
-        tops=[model.pad_bottom(p)+p.motor_pad_h+(p.motor_tab_h if p.motor_tabs else 0.)]
+        tops=[model.pad_bottom(p)+p.motor_pad_h]
         for i,(beam,z1,z2,h2) in enumerate(model.beam_specs(p)):
             q=model.support_context(p,i)
             tops.append(max(z1+beam[5],z2+h2)+(q.rib_h if beam[-1] else 0.))
@@ -1062,6 +1062,31 @@ def infill_parts(p):
     return out
 
 
+def _aio_platforms(p):
+    """Flat flanges at Z=0, clipped against the full tilted duct bore."""
+    if not model.aio_platform_posts(p):return []
+    V,P=_api()
+    h=p.aio_platform_height
+    # Continue each end radius past the platform to avoid ledges on
+    # elevated ducts and keep the original guard wall intact.
+    profile=model.guard_profile(p)
+    low=min(0.,profile[0][0])-.1
+    high=max(h,profile[-1][0])+.1
+    rows=[(low,profile[0][1])]+[(z,ri) for z,ri,_ in profile]+[(high,profile[-1][1])]
+    cutters=[]
+    for x,y in model.motors(p).values():
+        pts=[V(x,y,low)]+[V(x+r+.015,y,z) for z,r in rows]+[V(x,y,high),V(x,y,low)]
+        cutters.append(P.Face(P.makePolygon(pts)).revolve(V(x,y,0),V(0,0,1),360))
+    result=[]
+    for name,((x,y),paths) in model.aio_platform_outlines(p).items():
+        flange=fuse([cylinder(x,y,0,p.post_d/2+p.aio_platform_width,h)]+
+                     [prism(pts,0,h) for pts in paths])
+        flange=_clip_to_guard_shields(flange,cutters,name+' AIO platform')
+        if not _valid_solid(flange):raise ValueError(name+' AIO platform is disconnected. Reduce its width or adjust the link bend.')
+        result.append(flange)
+    return result
+
+
 def _build_frame_assembly(p):
     errors,_=model.validate(p)
     if errors:raise ValueError('\n'.join(errors))
@@ -1189,13 +1214,9 @@ def _build_frame_assembly(p):
         if p.motor_pad_shape=='Round':pieces.append(cylinder(x,y,base,p.motor_pad_d/2,p.motor_pad_h))
         else:pieces.append(prism([(x+u,y+v) for u,v in model.pad_outline(p,name)],base,p.motor_pad_h))
     pieces += [cylinder(x,y,0,p.post_d/2,p.post_h) for x,y in ps.values()]
-    # Optional alignment tabs extend above the platform, and protective feet
-    # surround screw heads below it. Neither changes the AIO mounting axes.
+    pieces.extend(_aio_platforms(p))
     base=model.pad_bottom(p)
     for motor,(x,y) in ms.items():
-        if p.motor_tabs:
-            for pts in model.motor_tab_foundations(p,motor):pieces.append(prism(pts,base,p.motor_pad_h))
-            for pts in model.motor_tab_polygons(p,motor):pieces.append(prism(pts,base+p.motor_pad_h-.05,p.motor_tab_h+.05))
         if p.motor_screw_protection:
             for dx,dy in model.holes(p,motor):
                 radius=p.motor_head_d/2
@@ -1253,7 +1274,12 @@ def _build_frame_assembly(p):
         bottom=min(bottom,fill_bounds[0]-.1);top=max(top,fill_bounds[1]+.2)
     if p.motor_screw_protection:bottom=min(bottom,base-p.motor_foot_h-.1)
     for motor,(x,y) in ms.items():
-        if p.motor_bore>0:cuts.append(cylinder(x,y,bottom,p.motor_bore/2,top-bottom-.1))
+        if model.lobed_bore(p):
+            V,P=_api()
+            edges=[P.Arc(*(V(x+u,y+v,bottom) for u,v in arc)).toShape()
+                   for arc in model.bore_arcs(p,motor)]
+            cuts.append(P.Face(P.Wire(edges)).extrude(V(0,0,top-bottom-.1)))
+        elif p.motor_bore>0:cuts.append(cylinder(x,y,bottom,p.motor_bore/2,top-bottom-.1))
         for dx,dy in model.holes(p,motor):cuts.append(cylinder(x+dx,y+dy,bottom,p.motor_hole/2,top-bottom-.1))
         if p.motor_screw_protection:
             for dx,dy in model.holes(p,motor):
@@ -1352,7 +1378,6 @@ class FrameCache:
 
 
 def build_assembly(p,frame_cache=None):
-    p=model.tripod_printable_dimensions(p)
     token=_shape_checks.set(OrderedDict())
     try:
         with model.evaluation_scope(p):
@@ -1364,12 +1389,17 @@ def _build_assembly(p,frame_cache):
     assembly=_build_frame_assembly(p) if frame_cache is None else frame_cache.get(p)
     if p.canopy_style!='None':
         from . import canopy as c
-        canopy=c.build(p)
+        if p.canopy_style==model.SPLIT_CANOPY:
+            canopy,cradle=c.teardrop.build_pair(p)
+            for role,shape in {'frame':assembly.body,**assembly.holders,**assembly.refs}.items():
+                if _clash(cradle,shape)>1e-5:raise ValueError(f'Cradle intersects {role}. Check camera height and AIO clearance.')
+        else:raise ValueError("Unsupported canopy style. Reload the design.")
         camera=c.camera_envelope(p)
         for role,shape in {'frame':assembly.body,**assembly.holders,**assembly.refs}.items():
             if _clash(canopy,shape)>1e-5:raise ValueError(f'Canopy intersects {role}. Adjust canopy / camera height and placement.')
             if _clash(camera,shape)>1e-5:raise ValueError(f'Camera intersects {role}. Adjust camera position or tilt.')
         assembly.holders['WhoopCanopy']=canopy
+        if p.canopy_style==model.SPLIT_CANOPY:assembly.holders['WhoopCradle']=cradle
         assembly.refs['WhoopCamera']=camera
     return assembly
 

@@ -7,7 +7,7 @@ from . import canopy, parameters as m, fpv_profiles as profiles
 def scene(assembly,p=None):
     shapes={'Frame / guards':assembly.body}
     for key,shape in assembly.holders.items():
-        shapes['Canopy' if key=='WhoopCanopy' else 'Battery holder '+key.removeprefix('WhoopBatteryHolder')]=shape
+        shapes['Camera cradle' if key=='WhoopCradle' else 'Canopy' if key=='WhoopCanopy' else 'Battery holder '+key.removeprefix('WhoopBatteryHolder')]=shape
     for key,shape in assembly.refs.items():
         if key in ('WhoopAIO','WhoopBattery'):shapes[key.removeprefix('Whoop')]=shape
     if p is not None:

@@ -24,6 +24,7 @@ APPEARANCE_FIELDS = frozenset(('colour','canopy_colour','holder_colour',
 
 
 def printed_finish(p, role):
+    if role=="WhoopCradle":return (.06,.72,.64),0
     name = p.canopy_colour if role == 'WhoopCanopy' else p.colour
     if role.startswith('WhoopBatteryHolder') and p.holder_colour != 'Match frame':
         name = p.holder_colour

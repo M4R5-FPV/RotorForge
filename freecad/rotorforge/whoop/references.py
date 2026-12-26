@@ -181,8 +181,6 @@ def motor_base(p,name,x,y,seat,height,r):
         plate=g.prism([(x+u,y+v) for u,v in outline],seat,height)
         bores=[g.cylinder(x+dx,y+dy,seat-.01,p.motor_hole*.46,height+.02) for dx,dy in hs]
         return plate.cut(P.makeCompound(bores))
-    if p.motor_tabs:
-        return g.prism([(x+u,y+v) for u,v in m.motor_base_outline(p,name)],seat,height)
     return g.cylinder(x,y,seat,r*.72,height)
 
 
@@ -204,9 +202,10 @@ def detailed_camera(p):
     housing=shell(-d/2+rear+pcb,d-rear-pcb-front)
     if m.camera_side_fastening(p):
         # Shallow representation of the matching camera-side threaded holes.
-        for sign in (-1,1):
-            a=V(*c.point(p,sign*(w/2+.02),p.camera_side_y,p.camera_side_z));b=V(*c.point(p,sign*(w/2-min(1.0,w*.12)),p.camera_side_y,p.camera_side_z));v=b-a
-            housing=housing.cut(P.makeCylinder(p.camera_side_hole*.42,v.Length,a,v*(1/v.Length)))
+        for up in m.camera_hole_offsets(p):
+            for sign in (-1,1):
+                a=V(*c.point(p,sign*(w/2+.02),p.camera_side_y,up));b=V(*c.point(p,sign*(w/2-min(1.0,w*.12)),p.camera_side_y,up));v=b-a
+                housing=housing.cut(P.makeCylinder(p.camera_side_hole*.42,v.Length,a,v*(1/v.Length)))
     if style=='bare':
         # Exposed sensor PCB, compact lens carrier and two lateral mounting ears.
         carrier=c._local_box(p,-w*.31,-d/2+rear+pcb,-h*.31,w*.62,d-rear-pcb-front,h*.62)
@@ -215,8 +214,9 @@ def detailed_camera(p):
             x=w*.31 if sign>0 else -w/2
             ear=c._local_box(p,x,-d/2+rear+pcb,-h*.23,w*.19,d-rear-pcb-front,h*.46)
             if m.camera_side_fastening(p):
-                start=V(*c.point(p,sign*(w/2+.02),p.camera_side_y,p.camera_side_z));end=V(*c.point(p,sign*w*.30,p.camera_side_y,p.camera_side_z));v=end-start
-                ear=ear.cut(P.makeCylinder(p.camera_side_hole*.42,v.Length,start,v*(1/v.Length)))
+                for up in m.camera_hole_offsets(p):
+                    start=V(*c.point(p,sign*(w/2+.02),p.camera_side_y,up));end=V(*c.point(p,sign*w*.30,p.camera_side_y,up));v=end-start
+                    ear=ear.cut(P.makeCylinder(p.camera_side_hole*.42,v.Length,start,v*(1/v.Length)))
             ears.append(ear)
         add('WhoopCamera',carrier)
         for ear in ears:add('WhoopCamera',ear)
@@ -248,22 +248,22 @@ def detailed_camera(p):
 
 
 def antenna_parts(p,canopy_shape=None):
-    """Generic 5.8 GHz linear whip, coaxial with the sleeve or shell bore.
+    """Generic 5.8 GHz linear whip, coaxial with the rear bore.
 
     Reference only: dimensions are illustrative, not manufacturer CAD or an
     RF design. The reference follows the applicable passage and angle.
     """
     if not m.antenna_enabled(p):
         return []
-    from .canopy_antenna import placement, span, sleeve, closed_reference_start
-    V,P=g._api();_,mid,d,_=placement(p)
-    L=span(p);axis=V(*d);bottom=V(*mid)-axis*(L/2)
-    # Fit the inserted jacket to the chosen bore, with 10% radial clearance.
+    from .canopy_antenna import exit_point, direction
+    from .canopy_teardrop import Design
+    V,P=g._api()
+    d=Design(p)
+    axis=V(*direction(p))
+    L=1.5*d.wall
+    bottom=V(*exit_point(d))-axis*L
     radius=p.canopy_antenna_bore*.45
     tail=1.2; shoulder=2.0; whip=12.5; tip=.6
-    if canopy_shape is not None and not sleeve(p):
-        start=closed_reference_start(p,canopy_shape,-L/2-tail)
-        tail=-start-L/2
     def section(role,r,start,length):
         return role,P.makeCylinder(r,length,bottom+axis*start,axis)
     if not p.detail_antenna:
@@ -333,12 +333,6 @@ def build(p,drop=0,*,by_component=False,canopy_shape=None):
             shaft_end=bell_top+m.motor_shaft_height(p)
             cyl('WhoopMotorMetal',x,y,seat+foot_h,shaft,shaft_end-seat-foot_h)
             # Motor cables intentionally omitted from the presentation model.
-        elif p.motor_tabs:
-            # Even the simplified reference must expose the same stationary
-            # foot; a full cylinder starting at the seat obscures the tabs.
-            foot_h=m.motor_reference_dimensions(p)[1]
-            add('WhoopMotorMetal',motor_base(p,name,x,y,seat,foot_h,r))
-            cyl('WhoopMotors',x,y,seat+foot_h,r,max(.01,height-foot_h))
         else:cyl('WhoopMotors',x,y,seat,r,height)
         select("WhoopPropeller"+name,"WhoopPropellers",p.detail_props)
         if p.detail_props:
@@ -419,32 +413,25 @@ def build(p,drop=0,*,by_component=False,canopy_shape=None):
     select('WhoopAntenna','WhoopAntenna',p.detail_antenna)
     for role,shape in antenna_parts(p,canopy_shape):add(role,shape)
     if p.detail_fasteners:
-        select('WhoopCameraScrews','WhoopFasteners')
-        if m.camera_side_fastening(p):
-            from .canopy_structure import dims, side_bore, side_axis
-            a,b,w,t=dims(p);d=p.camera_side_hole
-            engagement=min(.8,d*.4,p.camera_w*.12)
-            # Keep the original canopy bearing plane and driver bore intact.
-            # A taller socket head is visible and accessible within the existing
-            # counterbore, without changing any printable canopy geometry.
-            bearing=a+t;r=min(d*.95,d/2+max(.65,w*.65),d/2+max(1.1,w*.65)-.12)
-            h=d*.9;cx,y,z=side_axis(p);V,P=g._api()
-            for sign in (-1,1):
-                start=p.camera_w/2-engagement
-                shaft=side_bore(p,sign,d*.42,start,bearing-start+.02)
-                blank=side_bore(p,sign,r,bearing,h)
-                depth=h*.48;tip=cx+sign*(bearing+h);xx=tip-sign*depth
-                socket_r=r*.55
-                pts=[V(xx,y+socket_r*math.cos(i*math.tau/6),z+socket_r*math.sin(i*math.tau/6)) for i in range(6)]
-                socket=P.Face(P.makePolygon(pts+[pts[0]])).extrude(V(sign*(depth+.02),0,0))
-                add('WhoopFasteners',g.fuse([shaft,blank.cut(socket)]))
         def head(x,y,z,r,h,up=True):
             # Shallow recessed cross drive; keep visible seating face flat.
             blank=g.cylinder(x,y,z,r,h);depth=h*.45;zz=z+h-depth if up else z-.01
             cuts=[g.box(x-r*.55,y-r*.12,zz,r*1.1,r*.24,depth+.02),g.box(x-r*.12,y-r*.55,zz,r*.24,r*1.1,depth+.02)]
             add('WhoopFasteners',blank.cut(g.fuse(cuts)))
+        if m.camera_side_fastening(p):
+            from .canopy_teardrop import Design,screw_heads
+            from .canopy_structure import side_bore
+            select('WhoopCameraScrews','WhoopFasteners')
+            design=Design(p)
+            from dataclasses import replace
+            heads=iter(screw_heads(design))
+            for up in m.camera_hole_offsets(p):
+                for sign in (-1,1):
+                    start=p.camera_w/2-.9
+                    shaft=side_bore(replace(p,camera_side_z=up),sign,p.camera_side_hole*.40,start,design.slot+p.canopy_cradle_wall-start+.02)
+                    add('WhoopFasteners',next(heads).fuse(shaft))
         for name,(x,y) in m.motors(p).items():
-            select("WhoopMotorScrews"+name,"WhoopFasteners")
+            select("WhoopMotorScrews" +name,"WhoopFasteners")
             for dx,dy in m.holes(p,name):
                 xx,yy=x+dx,y+dy;z=seat-p.motor_pad_h;hh=min(.6,p.motor_hole*.32)
                 rr=min(p.motor_head_d/2*.93,p.motor_hole*.83) if p.motor_screw_protection else p.motor_hole*.83
@@ -457,7 +444,7 @@ def build(p,drop=0,*,by_component=False,canopy_shape=None):
             end=p.post_h+p.aio_h if key in m.aio_posts(p) else p.post_h
             if key in m.canopy_mount_posts(p):
                 from . import canopy as c
-                end=c.seat(p)+p.canopy_tab_h
+                end=p.post_h+p.aio_h+m.canopy_stack(p)
             rr=p.post_hole*.43;hh=min(.65,p.post_hole*.35)
             if m.top_fastening(p):
                 # Nominal outer thread envelope; intentional engagement in the pilot.

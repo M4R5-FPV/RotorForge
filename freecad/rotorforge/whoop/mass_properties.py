@@ -52,7 +52,7 @@ class PrintedGeometry(NamedTuple):
 def printed_geometry(body,holders):
     """One traversal of validated solids; cache unscaled volume and CG."""
     totals=[0.,0.,0.];weighted=[0.,0.,0.]
-    for index,shape in [(0,body)]+[(1 if k=='WhoopCanopy' else 2,s) for k,s in holders.items()]:
+    for index,shape in [(0,body)]+[(1 if k in ('WhoopCanopy','WhoopCradle') else 2,s) for k,s in holders.items()]:
         for solid in shape.Solids:
             v=solid.Volume
             if v<=0:continue
@@ -82,8 +82,8 @@ def printed_component_masses(p, body, holders=None):
         return math.fsum(v for v in volumes if v>0)*p.density/1000
     holders=holders or {}
     return (mass(body),
-            math.fsum(mass(s) for k,s in holders.items() if k=='WhoopCanopy'),
-            math.fsum(mass(s) for k,s in holders.items() if k!='WhoopCanopy'))
+            math.fsum(mass(s) for k,s in holders.items() if k in ('WhoopCanopy','WhoopCradle')),
+            math.fsum(mass(s) for k,s in holders.items() if k not in ('WhoopCanopy','WhoopCradle')))
 
 
 def equipped_mass_properties(p, body=None, holders=None, *, printed_masses=None):
@@ -105,7 +105,7 @@ def equipped_mass_properties(p, body=None, holders=None, *, printed_masses=None)
              ('Top AIO screw and grommet',len(model.aio_posts(p)) if top else 0,p.mass_top_aio),
              ('Top canopy-only screw',len(model.top_fastener_posts(p))-len(model.aio_posts(p)) if top else 0,p.mass_top_canopy),
              ('Separate holder screws',len(model.battery_mounts(p)) if model.separate_holder_screws(p) else 0,p.mass_holder_screw),
-             ('Camera screws',2*int(model.camera_side_fastening(p)),p.mass_camera_screw),
+             ('Camera screws',2*len(model.camera_hole_offsets(p))*int(model.camera_side_fastening(p)),p.mass_camera_screw),
              ('Other / wiring',1,p.mass_other))
     equipment=math.fsum(count*mass for _,count,mass in entries)
     if body is None and printed_masses is None:

@@ -89,8 +89,41 @@ ARCH_CANOPY='Twin-arch lens canopy'
 TRUSS_CANOPY=ARCH_CANOPY  # internal compatibility alias
 TRUSS_RETENTION=('Side screws','Lens press fit')
 SCREWLESS_CAMERAS=('BETAFPV C03',)
+CAMERA_MOUNTS=('Auto','Side screws','Press fit')
 TRIPOD_CANOPY='Three-point channel lens canopy'
-CANOPY_STYLES=('None',SCULPTED_CANOPY,OPEN_CANOPY,TRUSS_CANOPY,TRIPOD_CANOPY)
+SPLIT_CANOPY="Vented shell + 3-point cradle"
+CANOPY_STYLES=('None',SPLIT_CANOPY)
+VENT_SHAPES=('Rounded slots','Ellipses','Rectangles','Hexagons','Circles','Closed')
+VENT_LIMITS={'side':(2.4,7.,.8,1.8),'rear':(3.,11.,.8,2.2)}
+SIDE_SHAPES=('Follow panel',)+VENT_SHAPES
+FIN_OPTIONS=('None','Centre fin','Twin fins')
+
+def rear_vent_rows(p):
+    """Fit whole rows into the back panel, retaining a web around the angled bore."""
+    if p.canopy_rear_shape=='Closed' or not p.canopy_vent_scale:return ()
+    w=p.canopy_rear_width*p.canopy_vent_scale
+    web=max(.8,2*p.extrusion)
+    lo,hi=4.95+w/2,14.05-w/2
+    bands=[(lo,hi)]
+    if antenna_enabled(p):
+        a=math.radians(p.canopy_antenna_angle)
+        gap=w/2+web+p.canopy_antenna_bore/(2*math.cos(a))
+        z=p.canopy_antenna_height
+        bands=[(lo,min(hi,z-gap-1.25*max(p.canopy_wall,p.canopy_strip_h)*math.tan(a))),
+               (max(lo,z+gap),hi)]
+    pitch=w+web
+    for n in range(min(5,int(p.canopy_rear_count)),0,-1):
+        for step in (max(3.,pitch),pitch):
+            for centre in (9.,(lo+hi)/2):
+                rows=tuple(centre+(i-(n-1)/2)*step for i in range(n))
+                if all(any(a<=z<=b for a,b in bands) for z in rows):return rows
+        rows=[]
+        for a,b in bands:
+            count=min(n-len(rows),max(0,1+math.floor((b-a+1e-8)/pitch)))
+            rows.extend((a+b)/2+(i-(count-1)/2)*pitch for i in range(count))
+        if len(rows)==n:return tuple(rows)
+    return ()
+
 PROP_DIRECTIONS = ('Props in', 'Props out')
 AIO_CONNECTIONS = ('Solder pads', 'Motor connectors')
 REFERENCE_FIELDS = (('detail_motors','Detailed motors'), ('detail_props','Detailed propellers'), ('detail_aio','Detailed AIO'), ('detail_battery','Detailed battery'), ('detail_camera','Detailed FPV camera'), ('detail_antenna','Detailed VTX antenna'))
@@ -107,6 +140,7 @@ MASS_ONLY_FIELDS = ('material','density','target_mass')
 MOTORS = ('FL','FR','RL','RR')
 POSTS = ('Front','Right','Rear','Left')
 AIO_MOUNT_FIELDS = tuple((f'aio_mount_{k.lower()}', k) for k in POSTS)
+AIO_PLATFORM_FIELDS = tuple((f'aio_platform_{k.lower()}', k) for k in POSTS)
 MATERIALS = {'PP':0.90,'ASA':1.07,'PETG':1.27,'PA12':1.02,'PA-CF':1.15,'Custom':0.90}
 # Multi-size regression fixtures; not exposed as editor choices.
 PRESETS = {'65 mm / 31 mm':(65,31,6.6,4.0,1.3,1.2,0.8,5,12,52),
@@ -189,12 +223,8 @@ class Parameters:
     motor_rotation: float=0
     motor_hole_layout: str='Mirrored'
     motor_bore: float=2
-    motor_tabs: bool=False
+    motor_bore_shape: str='Round'
     motor_base_d: float=7.0  # actual stationary motor base, not rotating bell
-    motor_tab_gap: float=0.15
-    motor_tab_wall: float=0.55
-    motor_tab_h: float=0.4
-    motor_tab_angle: float=35
     motor_screw_protection: bool=False
     motor_head_d: float=2.4
     motor_foot_wall: float=0.55
@@ -238,6 +268,12 @@ class Parameters:
     aio_guard_relief: bool=False  # opt-in external clearance, never cut the throat
     aio_guard_clearance_xy: float=0.2
     aio_guard_clearance_z: float=0.0
+    aio_platform_front: bool=False
+    aio_platform_right: bool=False
+    aio_platform_rear: bool=False
+    aio_platform_left: bool=False
+    aio_platform_width: float=.8
+    aio_platform_height: float=.8
     post_d: float=3.6
     post_h: float=3
     post_hole: float=1.8
@@ -382,6 +418,7 @@ class Parameters:
     canopy_style: str='None'
     canopy_truss_retention: str=TRUSS_RETENTION[0]
     camera_profile: str='Custom camera'
+    camera_mount: str='Auto'
     aio_profile: str='Custom AIO'
     camera_w: float=12
     camera_h: float=12
@@ -392,6 +429,8 @@ class Parameters:
     camera_x: float=0
     camera_y: float=3
     camera_z: float=10  # camera body centre above board top
+    camera_side_pitch: float=0.
+    camera_support_width: float=0.  # zero preserves the original automatic width
     camera_side_hole: float=2.0  # side screw clearance
     camera_side_y: float=0.0  # from camera centre along optical axis
     camera_side_z: float=0.0  # from camera centre upwards in camera coordinates
@@ -399,9 +438,34 @@ class Parameters:
     canopy_wall: float=1.0
     canopy_rail: float=2.8  # ribbon width
     canopy_strip_h: float=.85  # minimum shell thickness
+    canopy_side_count: int=3
+    canopy_side_rows: int=1
+    canopy_rear_count: int=3
+    canopy_panel_inset: float=1.6
+    canopy_panel_height: float=0.
+    canopy_panel_length: float=0.
+    canopy_side_y: float=0.
+    canopy_side_z: float=0.
+    canopy_fin_style: str='None'
+    canopy_fin_height: float=4.
+    canopy_fin_thickness: float=1.2
+    canopy_fin_setback: float=.65
+    canopy_fin_extension: float=-.65
+    canopy_fin_rear_width: float=0.
+    canopy_fin_spacing: float=0.
+    canopy_side_shape: str='Rounded slots'
+    canopy_side_width: float=1.5
+    canopy_side_length: float=5.6
+    canopy_rear_shape: str='Rounded slots'
+    canopy_rear_width: float=1.6
+    canopy_rear_length: float=9.6
+    canopy_antenna_height: float=15.1
     canopy_vent_scale: float=1.0
     canopy_roof: str='Automatic'
     canopy_lens_fit: float=-.10  # diametric adjustment to measured barrel; negative = interference
+    canopy_cradle_h: float=.9
+    canopy_cradle_wall: float=.85
+    canopy_cradle_clearance: float=.18
     canopy_tab_d: float=4.2
     canopy_tab_h: float=1.2
     canopy_fit: float=0.15
@@ -422,7 +486,7 @@ class Parameters:
     canopy_antenna_bore: float=2.0
     canopy_antenna_wall: float=.8
     canopy_antenna_length: float=5.0
-    canopy_antenna_angle: float=25.0 # open sleeve angle from vertical
+    canopy_antenna_angle: float=30.0 # elevation above horizontal
     canopy_antenna_position: float=88.0 # closed hole height, percent of shell
     canopy_antenna_side_entry: bool=False
     canopy_antenna_slot: float=.75 # fraction of bore diameter; <1 retains clip lips
@@ -438,6 +502,18 @@ class Parameters:
         # Legacy projects used one shared reinforcement for both rims.
         # Explicit new values take precedence, including zero.
         raw=dict(raw)
+        if 'camera_mount' not in raw:
+            from .fpv_profiles import SIDE_MOUNTS
+            mount=SIDE_MOUNTS.get(raw.get('camera_profile'))
+            if mount and not raw.get('camera_side_y') and not raw.get('camera_side_z'):
+                raw['camera_side_y']=mount[1]
+                if raw.get('camera_side_hole',2.)==2.:raw['camera_side_hole']=mount[0]
+        # Older files stored an inactive tube setting measured from vertical.
+        if 'canopy_side_count' not in raw and 'canopy_antenna_position' in raw:
+            raw['canopy_antenna_angle']=30.
+        if 'aio_platform' in raw:
+            for key,name in AIO_PLATFORM_FIELDS:
+                raw.setdefault(key, bool(raw['aio_platform'] and raw.get('aio_mount_'+name.lower(), True)))
         raw.pop('canopy_tripod_front_tab',None)
         for edge in ('upper','lower'):
             for field_name in ('extra','height'):
@@ -454,7 +530,7 @@ class Parameters:
                 if not isinstance(v,bool): raise ValueError(f'{k}: expected boolean')
             elif isinstance(d,(float,int)):
                 if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v): raise ValueError(f'{k}: expected finite number')
-                if k in ('support_count','support_pair_count','prop_blades','battery_cells','battery_open_count','battery_frame_count','battery_frame_top_count','battery_frame_anchor_count'):
+                if k in ('support_count','support_pair_count','prop_blades','battery_cells','battery_open_count','battery_frame_count','battery_frame_top_count','battery_frame_anchor_count','canopy_side_count','canopy_side_rows','canopy_rear_count'):
                     if int(v)!=v: raise ValueError(f'{k} must be an integer')
                     data[k]=int(v)
             elif isinstance(d,str) and not isinstance(v,str): raise ValueError(f'{k}: expected text')
@@ -495,10 +571,16 @@ class Parameters:
         if 'canopy_style' in data:
             style=data['canopy_style']
             # Removed experimental style: restore an existing supported canopy.
+            if style=='Teardrop shell + 3-point cradle':style=SPLIT_CANOPY
             if style=='Spider canopy':style=OPEN_CANOPY
             if style=='Truss camera pod':style=ARCH_CANOPY
             data['canopy_style']={'Sculpted lens canopy':SCULPTED_CANOPY,'Lens cradle':SCULPTED_CANOPY,'Side-screw bridge':SCULPTED_CANOPY,'Air-style lens mount':SCULPTED_CANOPY,'Open protective cage':SCULPTED_CANOPY,'Meteor-style hood':SCULPTED_CANOPY,'Low-profile flex strap':SCULPTED_CANOPY,'Open camera shell':SCULPTED_CANOPY,'Digital camera bridge':SCULPTED_CANOPY,'Open crown lens mount':SCULPTED_CANOPY,'Vented lens shell':SCULPTED_CANOPY,'Side-screw shell':SCULPTED_CANOPY}.get(style,style)
-        if data.get('canopy_style') in (ARCH_CANOPY,TRIPOD_CANOPY):
+        if data.get('canopy_style') in (SCULPTED_CANOPY,OPEN_CANOPY,ARCH_CANOPY,TRIPOD_CANOPY):
+            data['canopy_style']=SPLIT_CANOPY
+            # A former sleeve or angled hole cannot be carried over as a horizontal bore.
+            data['canopy_antenna']=False
+            data['detail_antenna']=False
+        if data.get('canopy_style','None')=='None':
             data['canopy_antenna']=False
             data['detail_antenna']=False
         if data.get('canopy_truss_retention')=='Lens collar / adapter':
@@ -506,7 +588,7 @@ class Parameters:
         if data.get('camera_profile') in SCREWLESS_CAMERAS:
             data['canopy_truss_retention']=TRUSS_RETENTION[1]
         if 'canopy_strip_h' not in raw and 'canopy_rail' in raw:data['canopy_rail']=min(8,2*data['canopy_rail'])
-        return tripod_printable_dimensions(cls(**data))
+        return cls(**data)
 
 
 def new_frame_parameters():
@@ -554,7 +636,6 @@ def unused_aio_posts(p):
 
 def canopy_mount_posts(p):
     axes=posts(p)
-    if p.canopy_style==TRIPOD_CANOPY:return {k:axes[k] for k in ('Left','Front','Right')}
     return axes if p.canopy_style!='None' else {}
 
 def shared_fastener_posts(p):
@@ -564,19 +645,33 @@ def shared_fastener_posts(p):
 
 
 def camera_side_fastening(p):
-    return p.canopy_style!='None' and p.camera_profile not in SCREWLESS_CAMERAS and not lens_retention(p)
+    from .fpv_profiles import SIDE_MOUNTS
+    return p.canopy_style==SPLIT_CANOPY and (p.camera_mount=='Side screws' or
+        (p.camera_mount=='Auto' and p.camera_profile in SIDE_MOUNTS))
 
-def antenna_supported(p):
-    return p.canopy_style in (SCULPTED_CANOPY,OPEN_CANOPY)
+def camera_hole_offsets(p):
+    z=p.camera_side_z
+    h=p.camera_side_pitch/2
+    return (z-h,z+h) if h else (z,)
 
-def antenna_enabled(p):
-    return antenna_supported(p) and p.canopy_antenna
+def camera_support_width(p):
+    # Keep the original material allowance around each bore.
+    minimum=p.camera_side_hole+2*max(1.1,2*p.extrusion)
+    return max(minimum,p.camera_support_width)
 
-def lens_retention(p):
-    return p.canopy_style!='None' and (p.canopy_style in (ARCH_CANOPY,TRIPOD_CANOPY) or p.camera_profile in SCREWLESS_CAMERAS or p.canopy_truss_retention==TRUSS_RETENTION[1])
+def check_camera_axis(p):
+    if not 0<=p.camera_support_width<=12:
+        raise ValueError('Camera screw support width must be 0–12 mm.')
+    r=p.camera_side_hole/2
+    if not 0<=p.camera_side_pitch<=40 or (p.camera_side_pitch and p.camera_side_pitch<2*p.camera_side_hole+.6):
+        raise ValueError('Increase screw spacing or use zero for one screw per side.')
+    if not 1<=p.camera_side_hole<=4 or abs(p.camera_side_y)+r>p.camera_d/2 or abs(p.camera_side_z)+p.camera_side_pitch/2+r>p.camera_h/2:
+        raise ValueError('Side hole falls outside the camera body. Check diameter and offsets.')
 
-def lens_fit_radius(p):
-    return (p.camera_lens_d+p.canopy_lens_fit)/2
+
+def antenna_supported(p):return p.canopy_style==SPLIT_CANOPY
+
+def antenna_enabled(p):return antenna_supported(p) and p.canopy_antenna
 
 def top_fastening(p): return p.aio_fastening==AIO_FASTENING[1]
 
@@ -593,6 +688,9 @@ def aio_access_radius(p,cut=False):
     return max(p.canopy_tab_d/2,aio_nut_radius(p)) + (.3 if cut else .1)
 
 
+def canopy_stack(p):
+    return p.canopy_gap+p.canopy_tab_h+(p.canopy_cradle_h if p.canopy_style==SPLIT_CANOPY else 0.)
+
 def aio_fastener_spans(p,drop=0.):
     """Nominal shaft lengths under the head, by axis (excluding head)."""
     top=top_fastening(p)
@@ -602,7 +700,7 @@ def aio_fastener_spans(p,drop=0.):
     for key in axes:
         lower=battery_fastener_bottom(p,key,drop)
         land=p.post_h+(p.aio_h if key in aio_posts(p) else 0.)
-        if key in canopy_mount_posts(p):land=p.post_h+p.aio_h+p.canopy_gap+p.canopy_tab_h
+        if key in canopy_mount_posts(p):land=p.post_h+p.aio_h+canopy_stack(p)
         result[key]=(land-(p.post_h-p.post_top_depth) if top else land-lower+aio_nut_height(p)+p.aio_thread_extra)
     return result
 
@@ -1055,6 +1153,51 @@ def holes(p,motor=None):
     return [motor_local_point(p,motor,x,y) for x,y in pts]
 
 
+BORE_SHAPES=('Round','Three-lobed')
+
+
+def lobed_bore(p):
+    return p.motor_mount=='3-hole' and p.motor_bore_shape=='Three-lobed' and p.motor_bore>0
+
+
+def bore_arcs(p,motor):
+    """Six tangent arcs in pad coordinates. The valleys touch the clear circle."""
+    r=p.motor_bore/2
+    x,y=holes(p,motor)[0]
+    phase=math.degrees(math.atan2(y,x))+60
+    # Tip and valley circle centres are 60 degrees apart. External tangency
+    # gives |Ctip-Cvalley| = tip radius + valley radius.
+    d,t=1.5*r,.65*r
+    v=(d*d+r*r-d*r-t*t)/(2*t+d-2*r)
+    a=t/(t+v)
+    u=d+a*((r+v)*.5-d)
+    w=a*(r+v)*math.sqrt(3)/2
+    starts=[rotated(u,-w,phase+120*i) for i in range(3)]
+    for i,start in enumerate(starts):
+        angle=phase+120*i
+        end=rotated(u,w,angle)
+        yield start,rotated(d+t,0,angle),end
+        yield end,rotated(r,0,angle+60),starts[(i+1)%3]
+
+
+def bore_outline(p,motor):
+    """Sample the same circular arcs for the plan view and clearance checks."""
+    pts=[]
+    for start,mid,end in bore_arcs(p,motor):
+        # Symmetric endpoints about the radial line through the arc midpoint.
+        length=math.hypot(*mid)
+        ux,uy=mid[0]/length,mid[1]/length
+        h=length-start[0]*ux-start[1]*uy
+        radius=((start[0]-mid[0])**2+(start[1]-mid[1])**2)/(2*h)
+        angle=math.atan2((ux*start[1]-uy*start[0])/radius,1-h/radius)
+        for i in range(32):
+            theta=angle*(1-i/16)
+            x=length+radius*(math.cos(theta)-1)
+            y=radius*math.sin(theta)
+            pts.append((ux*x-uy*y,uy*x+ux*y))
+    return pts
+
+
 def convex_hull(points):
     pts=sorted(set(points))
     def cross(a,b,c):return (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])
@@ -1208,7 +1351,7 @@ def infill_bounds(p):
 
 @_memo_profile
 def motor_base_outline(p,motor):
-    """Stationary foot outline shared by locating tabs and hardware reference.
+    """Stationary foot outline for the hardware reference.
 
     Bolt lugs use the real configured hole layout, not the bell diameter.
     The entered base diameter is a bounding diameter, with a minimum around
@@ -1219,82 +1362,6 @@ def motor_base_outline(p,motor):
         radius=max(p.motor_base_d/2,max(math.hypot(*pt) for pt in hs)+p.motor_hole*.65)
         return pad_outline(p,motor,'Lobed bolt pattern',radius)
     return _disc_points(0,0,p.motor_base_d/2,120)
-
-
-def _offset_ray_radius(outline,u,v,offset):
-    """Outer ray intersection of the polygon offset by a circular clearance.
-
-    The foot is star-shaped. Its offset is the union of the foot and the
-    capsules along its edges. Intersect their straight sides and end circles
-    with the ray; this follows concave bolt-lug gaps as well as curved tips.
-    """
-    rr=0.
-    for i,(x,y) in enumerate(outline):
-        a=x*u+y*v;b=x*v-y*u
-        if abs(b)<=offset:
-            rr=max(rr,a+math.sqrt(max(0.,offset*offset-b*b)))
-        xx,yy=outline[(i+1)%len(outline)];dx,dy=xx-x,yy-y
-        length=math.hypot(dx,dy)
-        if length<1e-12:continue
-        nx,ny=dy/length,-dx/length
-        det=u*dy-v*dx
-        if abs(det)<1e-12:continue
-        for side in (-offset,offset):
-            sx,sy=x+side*nx,y+side*ny
-            k=(sx*v-sy*u)/det
-            if -1e-9<=k<=1+1e-9:
-                rr=max(rr,(sx*dy-sy*dx)/det)
-    return rr
-
-
-@_memo_profile
-def _motor_tab_profiles(p,motor):
-    """Pairs of above-seat locating profile and embedded pad foundation.
-
-    Actual perpendicular fit clearance is measured from the motor foot,
-    not its bounding circle. A local pad extension supports the entire tab
-    when the selected pad outline does not already provide a landing.
-    """
-    if not p.motor_tabs:return []
-    if min(p.motor_base_d,p.motor_tab_wall,p.motor_tab_h)<=0 or p.motor_tab_gap<0 or not 1<=p.motor_tab_angle<=90:return []
-    x,y=motors(p)[motor];foot=motor_base_outline(p,motor)
-    pad=pad_outline(p,motor)
-    if p.motor_mount=='3-hole':
-        centres=(120,240) if p.motor_hole_layout=='Mirrored' else (60,180,300)
-    else:
-        centres=(90,180,270)
-    result=[]
-    for a in centres:
-        inner=[];outer=[];root=[];needs_root=False
-        # Fine sampling plus a small outward modelling allowance avoids
-        # chord intrusion at the rounded offset corners (including zero fit).
-        n=max(2,math.ceil(p.motor_tab_angle/.75));allowance=.008
-        for j in range(n+1):
-            t=math.radians(a-p.motor_tab_angle/2+p.motor_tab_angle*j/n)
-            u,v=motor_local_point(p,motor,math.cos(t),math.sin(t))
-            ri=_offset_ray_radius(foot,u,v,p.motor_tab_gap+allowance)
-            ro=_offset_ray_radius(foot,u,v,p.motor_tab_gap+p.motor_tab_wall+allowance)
-            rp=_offset_ray_radius(pad,u,v,0.) if p.motor_pad_shape!='Round' else p.motor_pad_d/2
-            if min(ri,ro,rp)<=0 or ro<=ri:raise ValueError('Motor alignment tab has no usable footprint.')
-            inner.append((ri*u,ri*v));outer.append((ro*u,ro*v))
-            needs_root |= ro>rp-.015
-            # Positive overlap with the actual pad, not merely its bounding circle.
-            rroot=min(ri,rp-min(.30,rp*.25))
-            root.append((rroot*u,rroot*v))
-        def world(points):
-            area=sum(q[0]*r[1]-q[1]*r[0] for q,r in zip(points,points[1:]+points[:1]))
-            if area<0:points.reverse()
-            return [(x+dx,y+dy) for dx,dy in points]
-        result.append((world(outer+inner[::-1]),world(outer+root[::-1]) if needs_root else []))
-    return result
-
-
-def motor_tab_polygons(p,motor):
-    return [tab for tab,_ in _motor_tab_profiles(p,motor)]
-
-
-def motor_tab_foundations(p,motor):
-    return [root for _,root in _motor_tab_profiles(p,motor) if root]
 
 
 def beam_polygon(a,b,w1,w2,bend=0):
@@ -1394,6 +1461,25 @@ def beams(p):
         if ':ring:' in end and not (underside_joint(p) and start in MOTORS):b=fit(end,b)
         result.append((a,b,row['width'] or p.bridge_width,row['width'] or p.bridge_width,row['bend'],h,row['rib']))
     return result
+
+def aio_platform_posts(p):
+    return {name:xy for name,xy in posts(p).items() if getattr(p,'aio_platform_'+name.lower())}
+
+def aio_platform_outlines(p):
+    """Post centres and widened footprints of their direct duct links."""
+    active=aio_platform_posts(p)
+    if not active:return {}
+    paths={name:[] for name in active}
+    n=len(MOTORS)*supports_per_motor(p)
+    for row,beam in zip(p.links,beams(p)[n:]):
+        if not exterior_duct_link(row):continue
+        name=row['start'] if row['start'] in active else row['end']
+        if name not in active:continue
+        a,b,w1,w2,bend=beam[:5]
+        extra=2*p.aio_platform_width
+        paths[name].append(beam_polygon(a,b,w1+extra,w2+extra,bend))
+    return {name:(xy,paths[name]) for name,xy in active.items()}
+
 
 def guard_bottom(p):
     return p.guard_z+(p.guard_lift if p.structure_profile!='Flat' else 0)
@@ -3119,27 +3205,7 @@ def guard_relief_possible(p):
     return bool(rows) and all(remaining>=max(.8,2*p.extrusion)-1e-7 for _,_,remaining in rows)
 
 
-def tripod_printable_dimensions(p):
-    """Minimum printable stock for the existing three-point canopy only."""
-    if p.canopy_style!=TRIPOD_CANOPY:return p
-    line=max(p.nozzle,p.extrusion)
-    if not math.isfinite(line) or line<=0 or line>1.5:return p
-    def up(v):return math.ceil(v*10-1e-8)/10
-    wall=up(max(1.2,2*line+.15))
-    dimensions=dict(
-                   canopy_wall=max(p.canopy_wall,wall),
-                   canopy_rail=max(p.canopy_rail,up(max(2.6,3*line))),
-                   canopy_strip_h=max(p.canopy_strip_h,up(max(1.1,1.5*line))),
-                   canopy_tab_h=max(p.canopy_tab_h,up(max(1.4,2*line))),
-                   canopy_tab_d=max(p.canopy_tab_d,up(p.post_hole+2*wall)),
-                   canopy_tripod_rib_width=max(p.canopy_tripod_rib_width,up(max(2.6,3*line))),
-                   canopy_tripod_rib_depth=max(p.canopy_tripod_rib_depth,wall),
-                   canopy_ring_l=max(p.canopy_ring_l,min(up(max(2.2,3*line)),max(.4,p.camera_lens_l-.30))))
-    return p if all(getattr(p,k)==v for k,v in dimensions.items()) else replace(p,**dimensions)
-
-
 def validate(p):
-    p=tripod_printable_dimensions(p)
     scope=_evaluation.get()
     if scope is None or scope[0] is not p:
         errors,warnings=_validation_result(p)
@@ -3229,39 +3295,57 @@ def _validation_result(p):
     if not 0<=p.motor_shaft_d<=10:errors.append('Invalid motor shaft reference diameter.')
     if not 0<=p.motor_ref_d<=60 or not .1<=p.prop_hub_h<=12 or any(not 0<=v<=30 for v in (p.motor_bell_h,p.motor_neck_h,p.motor_ref_foot_h)) or not 0<=p.motor_total_h<=90 or not 0<=p.motor_shaft_h<=60:errors.append('Invalid hardware reference dimensions.')
     from .fpv_profiles import CAMERAS, AIOS
+    if p.camera_mount not in CAMERA_MOUNTS:errors.append('Unknown camera mounting method.')
+    if camera_side_fastening(p):
+        try:check_camera_axis(p)
+        except ValueError as exc:errors.append(str(exc))
     if p.camera_profile not in CAMERAS or p.aio_profile not in AIOS:errors.append('Unknown FPV hardware profile.')
     if p.camera_profile in CAMERAS and CAMERAS[p.camera_profile].note:warnings.append(CAMERAS[p.camera_profile].note)
     if p.canopy_style!='None':
         for k in ('camera_w','camera_h','camera_d','camera_lens_d','camera_lens_l','camera_z','canopy_gap','canopy_wall','canopy_rail','canopy_strip_h','canopy_tab_d','canopy_tab_h','canopy_hood_l'):
             if not 0<getattr(p,k)<=100:errors.append(f'{k}: must be positive and ≤100')
         if antenna_enabled(p):
-            if not 1<=p.canopy_antenna_bore<=5:errors.append('Invalid rear antenna bore diameter.')
-            if p.canopy_style==SCULPTED_CANOPY and not 70<=p.canopy_antenna_position<=94:errors.append('Rear antenna hole height must be 70–94% of the shell height.')
-            if p.canopy_style in (OPEN_CANOPY,TRUSS_CANOPY):
-                if not 0<=p.canopy_antenna_angle<=60:errors.append('Invalid rear antenna tube angle.')
-                if not (.5<=p.canopy_antenna_wall<=2 and 3<=p.canopy_antenna_length<=12):errors.append('Invalid rear antenna tube dimensions.')
-                if p.canopy_antenna_side_entry and not .4<=p.canopy_antenna_slot<=1:errors.append('Side entry opening must be 40–100% of tube bore.')
-                if p.canopy_antenna_zip_tie and not (1<=p.canopy_antenna_zip_width<=4 and .2<=p.canopy_antenna_zip_depth<=1 and p.canopy_antenna_length>=p.canopy_antenna_zip_width+3):errors.append('Zip-tie recess needs a tube at least 3 mm longer than the tie width; check recess dimensions.')
-                if p.canopy_antenna_wall<2*p.extrusion:warnings.append('Antenna tube wall is below two extrusion widths.')
+            if not 1<=p.canopy_antenna_bore<=5:errors.append('Rear antenna hole diameter must be 1–5 mm.')
+            if not 5<=p.canopy_antenna_height<=17.5:errors.append('Check rear antenna hole height.')
+            if not 20<=p.canopy_antenna_angle<=35:errors.append('VTX elevation must be 20–35 degrees.')
+        if p.canopy_fin_style not in FIN_OPTIONS or not (2<=p.canopy_fin_height<=10 and .8<=p.canopy_fin_thickness<=2.4):
+            errors.append('Check fin style, height and thickness.')
+        if not (0<=p.canopy_fin_setback<=15 and -3<=p.canopy_fin_extension<=12 and
+                0<=p.canopy_fin_rear_width<=8 and 0<=p.canopy_fin_spacing<=12):
+            errors.append('Check fin setback, rear extension, width and spacing.')
+        if not (0<=p.canopy_panel_height<=25 and 0<=p.canopy_panel_length<=25
+                and -15<=p.canopy_side_y<=15 and -15<=p.canopy_side_z<=15):
+            errors.append('Check side window height, length and offsets.')
+        if not 1<=p.canopy_panel_inset<=3:errors.append('Side panel inset must be 1–3 mm.')
+        if type(p.canopy_side_rows)!=int or not 1<=p.canopy_side_rows<=3:
+            errors.append('Side rows must be an integer from 1 to 3.')
+        if any(type(n)!=int or not 0<=n<=5 for n in (p.canopy_side_count,p.canopy_rear_count)):
+            errors.append('Vent counts must be integers from 0 to 5.')
+        if not errors and p.canopy_vent_scale:
+            if len(rear_vent_rows(p))<p.canopy_rear_count and p.canopy_rear_shape!='Closed':
+                warnings.append('Rear vent count reduced to fit the panel and antenna clearance.')
         if not 0<=p.canopy_vent_scale<=1:errors.append('Canopy opening scale must be 0–1.')
-        if p.canopy_roof not in ('Automatic','Open','Closed'):errors.append('Unknown canopy crown setting.')
-        if lens_retention(p) and not -.5<=p.canopy_lens_fit<=.5:errors.append('Lens press-fit diameter adjustment must be between -0.5 and +0.5 mm.')
-        if p.canopy_style==ARCH_CANOPY and not (.8<=p.canopy_arch_width<=8 and .6<=p.canopy_arch_depth<=5 and 0<=p.canopy_arch_curve<=1 and 0<=p.canopy_arch_base_curve<=1 and 0<=p.canopy_arch_split<=3):errors.append('Invalid twin-arch canopy dimensions.')
-        if p.canopy_style==TRIPOD_CANOPY and not (.8<=p.canopy_tripod_rib_width<=5 and .6<=p.canopy_tripod_rib_depth<=5):errors.append('Invalid three-point cage rib dimensions.')
-        if p.canopy_style==TRIPOD_CANOPY:
-            warnings.append('Three-point canopy uses solid ribs and minimum structural dimensions based on the configured nozzle/extrusion width. Inspect the sliced paths and check the longer shared screws if needed.')
-
-        if p.canopy_truss_retention not in TRUSS_RETENTION:errors.append('Unknown camera retention method.')
-        if (lens_retention(p) or p.canopy_style==TRUSS_CANOPY) and not .4<=p.canopy_ring_l<=15:errors.append('Invalid lens collar length.')
-        if camera_side_fastening(p) and not (.8<=p.camera_side_hole<=4 and abs(p.camera_side_y)+p.camera_side_hole/2+.1<=p.camera_d/2 and abs(p.camera_side_z)+p.camera_side_hole/2+.1<=p.camera_h/2):errors.append('Side screw axis must fit inside the camera body. Adjust the side screw diameter or local offsets.')
-        if camera_side_fastening(p):warnings.append('Use a camera with matching threaded side mounting holes. Verify screw diameter, engagement depth and head access on the actual camera.')
-        elif lens_retention(p):warnings.append('Lens collar mode: measure the outer front lens barrel diameter, not the optical lens or M7 thread. Verify the press fit on a printed test collar. No camera side screws are generated.')
+        for zone,(l0,l1,w0,w1) in VENT_LIMITS.items():
+            shape=getattr(p,'canopy_'+zone+'_shape')
+            width=getattr(p,'canopy_'+zone+'_width')
+            length=getattr(p,'canopy_'+zone+'_length')
+            if shape not in (SIDE_SHAPES if zone=="side" else VENT_SHAPES) or not (l0<=length<=l1 and w0<=width<=w1):
+                errors.append('Invalid '+zone+' vent dimensions or shape.')
+            if shape not in ('Closed','Follow panel') and 0<width*p.canopy_vent_scale<p.extrusion:
+                warnings.append(zone.title()+' vents are narrower than the extrusion width.')
         if not 0<=p.camera_tilt<=65 or not 0<=p.canopy_fit<=2 or not 0<=p.canopy_hood_extra<=20:errors.append('Invalid canopy tilt or clearance.')
         if p.canopy_tab_d<p.post_hole+.8:errors.append('Canopy mounting tabs need material around shared AIO holes.')
         wall=max(p.canopy_wall,p.canopy_strip_h)
         if max(p.canopy_wall,p.canopy_strip_h)<2*p.extrusion:warnings.append('Canopy shell dimensions are below two extrusion widths; verify perimeter continuity in the slicer.')
-        warnings.append('Install the camera before fastening the canopy to the AIO. '+('Flex the loose twin-arch mount only within its material limits and verify the actual lens and body installation path.' if p.canopy_style==ARCH_CANOPY else 'Insert from the front below the roof crossmembers.' if p.canopy_style==OPEN_CANOPY and not lens_retention(p) else 'Insert from below, then slide the barrel into the lens aperture.')+(' Secure using the two camera-side screws.' if camera_side_fastening(p) else ' Secure with a validated lens press fit.'))
-        warnings.append(('Three-point canopy uses the left, right and front AIO axes only. The rear board screw is independent. ' if p.canopy_style==TRIPOD_CANOPY else 'Canopy uses existing AIO mounting axes above the board. ')+ 'Verify shared screw length, grommet clearance, lens fit and actual camera field of view. Separate print; inspect supports in slicer.')
+        if p.canopy_style==SPLIT_CANOPY:
+            if not (.6<=p.canopy_cradle_h<=3 and .6<=p.canopy_cradle_wall<=3 and .05<=p.canopy_cradle_clearance<=.6):
+                errors.append('Check cradle thickness, wall and side clearance.')
+            if abs(p.aio_rotation-45)>1e-5:
+                errors.append('Vented shell requires the 45° diamond AIO layout.')
+            if camera_side_fastening(p):
+                warnings.append('Verify the camera hole offsets and screw length. Screw the camera to the cradle before fitting the shell. Use the left, right and front AIO screws for the cradle.')
+            elif p.canopy_fit>=.15:warnings.append('The channel ribs have no nominal grip. For a flexible C03 cradle try 0.09 mm camera body fit clearance and verify the printed fit.')
+            if not camera_side_fastening(p):warnings.append('Slide the camera down the angled channels before fitting the shell. Fit the shell over it and share the front, left and right AIO screws. Rear screw holds the shell only. Verify screw length, channel grip and tool access.')
     if p.references and p.prop_z-pad_bottom(p)-p.motor_pad_h<=p.prop_hub_h: warnings.append('Reference propeller hub is taller than available motor-to-prop distance; adjust propeller plane or hub height for a realistic motor reference.')
     if p.detail_motors:
         d,foot,neck,bell,seat,bottom,top,boss=motor_reference_dimensions(p)
@@ -3341,23 +3425,22 @@ def _validation_result(p):
             for label,layers in infill_layers(p):
                 if any(len(pts)<3 for pts,_,_ in layers):raise ValueError(label+' reinforcement has no area.')
         except (ValueError,TypeError,KeyError,OverflowError) as e:errors.append('Gap reinforcement: '+str(e))
+    if p.motor_bore_shape not in BORE_SHAPES:errors.append('Unknown motor bore shape.')
+    if lobed_bore(p):
+        for motor in MOTORS:
+            profile=bore_outline(p,motor)
+            pad=pad_outline(p,motor) if p.motor_pad_shape!='Round' else None
+            if pad is None:
+                edge=p.motor_pad_d/2-2.15*p.motor_bore/2
+            else:
+                edge=min(pad_edge_clearance(pad,x,y) for x,y in profile)
+            gap=min(-pad_edge_clearance(profile,x,y)-p.motor_hole/2 for x,y in holes(p,motor))
+            if min(edge,gap)<.16:
+                errors.append('Three-lobed bore too close to the pad edge or screw holes. Reduce the bore diameter.')
+                break
+            if min(edge,gap)<p.extrusion and motor==MOTORS[0]:
+                warnings.append('Three-lobed bore leaves less than one extrusion width of material.')
     if p.motor_bore>=p.motor_pad_d-.3:errors.append('Motor bore leaves no pad wall.')
-    if p.motor_tabs:
-        if min(p.motor_base_d,p.motor_tab_wall,p.motor_tab_h)<=0 or p.motor_tab_gap<0 or not 1<=p.motor_tab_angle<=90:
-            errors.append('Invalid motor alignment tab dimensions.')
-        else:
-            try:
-                for motor,(x,y) in motors(p).items():
-                    for pts in motor_tab_polygons(p,motor)+motor_tab_foundations(p,motor):
-                        tab_ir=guard_radius_range(p,pad_bottom(p),pad_bottom(p)+p.motor_pad_h+p.motor_tab_h)[0] if p.guard_wall_tilt else ir
-                        if any(math.hypot(u-x,v-y)>=tab_ir-.05 for u,v in pts):
-                            raise ValueError('Alignment tabs or their pad landings reach the guard.')
-            except ValueError as exc:errors.append(str(exc))
-        if p.motor_tab_h>motor_reference_dimensions(p)[1]+1e-8:
-            errors.append('Alignment tab height exceeds the stationary motor foot thickness; reduce tab height or set the measured motor foot thickness in reference settings.')
-        if pad_bottom(p)+p.motor_pad_h+p.motor_tab_h>=p.prop_z-.15:errors.append('Alignment tabs reach the propeller plane.')
-        if p.motor_tab_wall<p.extrusion:warnings.append('Alignment tab wall is narrower than one extrusion path.')
-        warnings.append('Alignment tabs follow the configured stationary motor foot. Verify the actual motor footprint, cable exit, fit allowance and rotating bell clearance.')
     if p.motor_screw_protection and p.motor_mount!='No holes':
         if min(p.motor_head_d,p.motor_foot_wall,p.motor_foot_h)<=0 or p.motor_head_d<=p.motor_hole:errors.append('Screw protection needs positive dimensions and head clearance larger than the screw hole.')
         for x,y in holes(p):
@@ -3366,6 +3449,14 @@ def _validation_result(p):
             foot_ir=guard_radius_range(p,pad_bottom(p)-p.motor_foot_h,pad_bottom(p))[0] if p.guard_wall_tilt else ir
             if rr+p.motor_head_d/2+p.motor_foot_wall>=foot_ir:errors.append('Screw protection reaches the guard.');break
         warnings.append('Screw protection: size head diameter and height for the actual screws and driver; inspect underside printability.')
+    if aio_platform_posts(p):
+        if not .1<=p.aio_platform_width<=8:errors.append('Platform width must be 0.1–8 mm per side.')
+        if not .1<=p.aio_platform_height<=p.post_h:errors.append('Platform height must be at least 0.1 mm and no higher than the AIO posts.')
+        if p.aio_platform_height<=guard_bottom(p) or guard_bottom(p)+p.guard_height<=0:
+            errors.append('AIO platform must overlap the duct wall vertically. Raise the platform or adjust duct elevation.')
+        if p.aio_platform_width<p.extrusion:warnings.append('AIO platform extension is narrower than one extrusion path.')
+        if any(not any(name in (r['start'],r['end']) and exterior_duct_link(r) for r in p.links) for name in aio_platform_posts(p)):
+            warnings.append('An AIO post without a direct duct link receives a circular platform only.')
     if p.post_d<p.post_hole+.4:errors.append('AIO posts need more material around the screw hole.')
     # Link height is independent of post height. Actual AIO intersection is
     # checked by the solid builder, not by a global default-height limit.

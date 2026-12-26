@@ -24,18 +24,46 @@ PAGES=[('Layout','category-frame.svg',[
  ('Guards','toolbar-new-whoop.svg',[
  ('clearance','Radial propeller clearance',.2,5,.1),('wall','Guard wall thickness',.3,5,.1),('guard_height','Guard height',2,45,.5),('guard_wall_tilt','Duct wall inclination (°)',-20,20,.5),('guard_z','Guard base datum Z',-20,0,.1),('guard_lift','Guard lift (optional)',0,20,.1),('inlet_flare','Upper opening radial flare',-3,8,.1),('outlet_flare','Lower opening radial flare',-3,8,.1),('upper_rim_extra','Upper rim extra thickness',0,4,.1),('upper_rim_height','Upper reinforced rim height',0,10,.1),('top_lip_enabled','Enable top duct lip',True),('top_lip_extension','Outward radial extension',.1,5,.1),('top_lip_thickness','Lip thickness',.1,10,.1),('top_lip_taper','Underside taper height',.1,15,.1),('lower_rim_extra','Lower rim extra thickness',0,4,.1),('lower_rim_height','Lower reinforced rim height',0,10,.1),('aio_guard_relief','Local AIO guard clearance relief',True),('aio_guard_clearance_xy','Horizontal AIO safety clearance',0,3,.05),('aio_guard_clearance_z','Vertical AIO safety clearance',0,3,.05)]),
  ('Motors','category-arms.svg',[
- ('motor_mount','Mounting hole arrangement',('3-hole','4-hole','No holes')),('motor_pad_shape','Motor pad shape',model.PAD_SHAPES),('motor_pad_d','Motor pad bounding diameter',3,45,.1),('motor_pad_h','Motor pad thickness',.4,10,.1),('motor_pad_z','Motor platform base Z (negative = lower)',-40,20,.1),('motor_pattern','Bolt-circle diameter / square pitch',1,30,.1),('motor_hole','Screw hole diameter',.5,5,.1),('motor_hole_layout','Hole pattern orientation',('Mirrored','Global')),('motor_rotation','Motor orientation trim (°)',-180,180,1),('motor_bore','Central motor clearance bore',0,20,.1),('motor_tabs','Motor alignment tabs',True),('motor_base_d','Stationary motor base diameter',1,40,.1),('motor_tab_gap','Motor tab fit clearance',0,3,.05),('motor_tab_wall','Motor tab thickness',.2,5,.1),('motor_tab_h','Motor tab height',.1,5,.1),('motor_tab_angle','Motor tab angular span (°)',1,90,1),('motor_screw_protection','Motor screw protection',True),('motor_head_d','Motor screw head clearance diameter',.5,10,.1),('motor_foot_wall','Screw protection wall',.2,5,.1),('motor_foot_h','Screw protection depth',.1,5,.1),('support_attachment','Duct attachment',model.SUPPORT_ATTACHMENTS),('support_outer_height','Outer reinforcement height (0 = full duct)',0,45,.1),('support_outer_depth','Outer reinforcement depth',.3,5,.1),('support_pattern','Support pattern',model.SUPPORT_PATTERNS),('support_pair_rotation','Angled pairs rotation (°)',-180,180,1),('support_pair_count','Support pairs per motor',1,4,1),('support_pair_root_angle','Pair root half-angle (°)',10,50,1),('support_pair_duct_angle','Pair duct half-angle (°)',10,50,1),('support_pair_fillet','Pair root fillet radius',0,3,.1),('support_count','Supports per motor',1,8,1),('support_layout','Support orientation',('Mirrored inward','Global')),('support_rotation','Support arrangement rotation (°)',-180,180,1),('support_taper','Taper motor supports',True),('support_width','Support width',.3,10,.1),('support_tip_width','Support width at guard',.3,10,.1),('support_h','Support thickness',.3,45,.1),('support_end_h','Support height at guard',.3,45,.1),('support_attach_z','Support joint Z / underside overlap',0,30,.1),('support_sweep','Support sweep / curvature',-30,30,.5),('support_junctions','Widen motor support junctions',True),('support_ribs','Add motor support reinforcement ribs',True),('rib_width','Reinforcement rib width',0,6,.1),('rib_h','Reinforcement rib height',0,45,.1)]),
+ ('motor_mount','Mounting hole arrangement',('3-hole','4-hole','No holes')),('motor_pad_shape','Motor pad shape',model.PAD_SHAPES),('motor_pad_d','Motor pad bounding diameter',3,45,.1),('motor_pad_h','Motor pad thickness',.4,10,.1),('motor_pad_z','Motor platform base Z (negative = lower)',-40,20,.1),('motor_pattern','Bolt-circle diameter / square pitch',1,30,.1),('motor_hole','Screw hole diameter',.5,5,.1),('motor_hole_layout','Hole pattern orientation',('Mirrored','Global')),('motor_rotation','Motor orientation trim (°)',-180,180,1),('motor_bore_shape','Central bore shape',model.BORE_SHAPES),('motor_bore','Central motor clearance bore',0,20,.1),('motor_screw_protection','Motor screw protection',True),('motor_head_d','Motor screw head clearance diameter',.5,10,.1),('motor_foot_wall','Screw protection wall',.2,5,.1),('motor_foot_h','Screw protection depth',.1,5,.1),('support_attachment','Duct attachment',model.SUPPORT_ATTACHMENTS),('support_outer_height','Outer reinforcement height (0 = full duct)',0,45,.1),('support_outer_depth','Outer reinforcement depth',.3,5,.1),('support_pattern','Support pattern',model.SUPPORT_PATTERNS),('support_pair_rotation','Angled pairs rotation (°)',-180,180,1),('support_pair_count','Support pairs per motor',1,4,1),('support_pair_root_angle','Pair root half-angle (°)',10,50,1),('support_pair_duct_angle','Pair duct half-angle (°)',10,50,1),('support_pair_fillet','Pair root fillet radius',0,3,.1),('support_count','Supports per motor',1,8,1),('support_layout','Support orientation',('Mirrored inward','Global')),('support_rotation','Support arrangement rotation (°)',-180,180,1),('support_taper','Taper motor supports',True),('support_width','Support width',.3,10,.1),('support_tip_width','Support width at guard',.3,10,.1),('support_h','Support thickness',.3,45,.1),('support_end_h','Support height at guard',.3,45,.1),('support_attach_z','Support joint Z / underside overlap',0,30,.1),('support_sweep','Support sweep / curvature',-30,30,.5),('support_junctions','Widen motor support junctions',True),('support_ribs','Add motor support reinforcement ribs',True),('rib_width','Reinforcement rib width',0,6,.1),('rib_h','Reinforcement rib height',0,45,.1)]),
  ('Structure','category-structure.svg',[
  ('bridge_width','Default structural link width',.3,12,.1),('bridge_h','Default structural link height',.3,45,.1),('bridge_attach_z','Motor-link joint Z / underside overlap',0,30,.1),('vertical_curve','Vertical curvature (0–1)',0,1,.05),('junction_extra','Extra junction width',0,5,.1),('junction_length','Junction blend length',0,20,.1)]+[spec for k,label in model.INFILL_FIELDS for spec in ((k,label,True),(k+'_style','Reinforcement style',model.INFILL_STYLES))]+[('fill_h','Solid fill height',.2,45,.1),('fill_cross_width','Crossed strut width',.3,12,.1),('fill_cross_h','Crossed strut height / height above fill',.2,45,.1),('fill_z','Reinforcement base Z',-45,45,.1)]+[(k,label+' bridge tie',True) for k,label,_,_ in model.BRIDGE_TIE_FIELDS]+[('tie_width','Tie width',.3,12,.1),('tie_height','Tie height',.2,45,.1),('tie_flare','Extra junction width',0,5,.1)]),
  ('Electronics','category-hardware.svg',[
- ('aio_profile','AIO reference profile',tuple(fpv.AIOS)),('aio_pitch_x','Mounting pitch X',5,50,.1),('aio_pitch_y','Mounting pitch Y',5,50,.1),('aio_rotation','Board rotation (°)',-180,180,1),('aio_x','Board X offset',-45,45,.5),('aio_y','Board Y offset',-45,45,.5),('aio_w','Board envelope width',5,65,.1),('aio_l','Board envelope length',5,65,.1),('aio_h','Board envelope height',.5,20,.1),('post_d','Mounting post diameter',1,12,.1),('post_h','Mounting post height',.5,30,.1),('post_hole','Shared mounting clearance diameter',.5,5,.1),('aio_fastening','AIO / canopy screw direction',model.AIO_FASTENING),('aio_nut_af','Top nut across flats (0 = automatic)',0,12,.1),('aio_nut_h','Top nut height (0 = automatic)',0,8,.1),('aio_thread_extra','Thread protrusion above nut',0,5,.1),('post_pilot_d','Plastic screw pilot diameter',.3,4,.05),('post_top_depth','Top screw engagement',.5,29,.1),('post_bottom_depth','Holder screw engagement',.5,29,.1)]+[(k,'AIO board attachment — '+name,True) for k,name in model.AIO_MOUNT_FIELDS]),
+ ('aio_profile','AIO reference profile',tuple(fpv.AIOS)),('aio_pitch_x','Mounting pitch X',5,50,.1),('aio_pitch_y','Mounting pitch Y',5,50,.1),('aio_rotation','Board rotation (°)',-180,180,1),('aio_x','Board X offset',-45,45,.5),('aio_y','Board Y offset',-45,45,.5),('aio_w','Board envelope width',5,65,.1),('aio_l','Board envelope length',5,65,.1),('aio_h','Board envelope height',.5,20,.1),('aio_platform_width','Platform width per side',.1,8,.1),('aio_platform_height','Platform height',.1,30,.1),('post_d','Mounting post diameter',1,12,.1),('post_h','Mounting post height',.5,30,.1),('post_hole','Shared mounting clearance diameter',.5,5,.1),('aio_fastening','AIO / canopy screw direction',model.AIO_FASTENING),('aio_nut_af','Top nut across flats (0 = automatic)',0,12,.1),('aio_nut_h','Top nut height (0 = automatic)',0,8,.1),('aio_thread_extra','Thread protrusion above nut',0,5,.1),('post_pilot_d','Plastic screw pilot diameter',.3,4,.05),('post_top_depth','Top screw engagement',.5,29,.1),('post_bottom_depth','Holder screw engagement',.5,29,.1)]+[(k,'AIO board attachment — '+name,True) for k,name in model.AIO_MOUNT_FIELDS]+[(k,name+' platform',False) for k,name in model.AIO_PLATFORM_FIELDS]),
  ('Battery','category-battery.svg',[
  ('battery_enabled','Battery holder',True),('battery_mount','Holder construction',model.BATTERY_MOUNTS),('battery_align_motor_pads','Align holder floor with motor pads',True),('battery_holder_style','Holder style',model.BATTERY_HOLDER_STYLES),('battery_ladder_spacing','Ladder end-band spacing',1,100,.5),('battery_ladder_band','Ladder end-band width',.5,20,.1),('battery_ladder_middle','Middle floor rung',True),('battery_ladder_rung','Middle rung width',.5,20,.1),('battery_open_spacing','Outer strap centre spacing',1,100,.5),('battery_open_width','Retaining strap width',.5,20,.1),('battery_open_count','Retaining straps',2,5,1),('battery_frame_spacing','Ladder outer rung spacing',1,100,.5),('battery_frame_rung','Floor rung width',.5,20,.1),('battery_suspended_lower_h','Lower crossbar height (0 = wall)',0,10,.1),('battery_frame_count','Bottom rungs (2 = ends only)',2,5,1),('battery_frame_top_count','Top crossbars',0,5,1),('battery_frame_top_width','Top crossbar width',.5,20,.1),('battery_suspended_upper_h','Upper crossbar height',.3,10,.1),('battery_suspended_upper_offset','Upper crossbar outward offset',0,50,.1),('battery_frame_lip','Side rail lip height',0,10,.1),('battery_suspended_inset','Lower step inset',0,50,.1),('battery_suspended_rail_h','Side rail height',.3,10,.1),('battery_frame_corner_z','Corner duct attachment height',0,45,.1),('battery_frame_corner_h','Corner duct-end thickness',.5,12,.1),('battery_frame_anchor_width','Additional strut width',.5,8,.1),('battery_frame_anchor_z','Additional duct attachment height',0,45,.1),('battery_frame_anchor_height','Additional duct-end thickness',.5,12,.1),('battery_frame_anchor_count','Attachments per duct',1,3,1),('battery_frame_anchor_angle_1','Attachment 1 angle offset',-45,60,1),('battery_frame_anchor_angle_2','Attachment 2 angle offset',-45,60,1),('battery_frame_anchor_angle_3','Attachment 3 angle offset',-45,60,1),('battery_frame_aio_left','Optional left AIO connection',False),('battery_frame_aio_front','Optional front AIO connection',False),('battery_frame_aio_right','Optional right AIO connection',False),('battery_frame_aio_rear','Optional rear AIO connection',False),('battery_auto_route','Route low braces around battery',True),('battery_w','Battery width',3,65,.1),('battery_l','Battery length',8,160,.5),('battery_h','Battery height',1,50,.1),('battery_clearance','Fit clearance per side',0,3,.05),('battery_wall','Holder wall thickness',.3,5,.1),('battery_band','Band width',.5,20,.1),('battery_spacing','Band centre spacing',1,100,.5),('battery_y','Longitudinal battery offset',-50,50,.5),('battery_mount_width','AIO mounting tab diameter',2,12,.1),('battery_tab_h','Mounting web thickness',.5,5,.1),('battery_head_gap','Screw head clearance below web',0,8,.1),('battery_tool_d','Screwdriver access diameter',.8,10,.1),('battery_side_reinforcement','Side reinforcement',model.BATTERY_REINFORCEMENT_STYLES),('battery_bottom_reinforcement','Bottom reinforcement',model.BATTERY_REINFORCEMENT_STYLES),('battery_side_extra','Side reinforcement thickness',.3,5,.1),('battery_bottom_extra','Bottom reinforcement thickness',.3,5,.1),('battery_cross_width','Crossed strut width',.3,10,.1),('battery_web_extra','Extra mounting web width',0,5,.1)]),
  ('Finishing','category-finishing.svg',[
  ('material','Print material',tuple(model.MATERIALS)),('density','Material density (g/cm³)',.5,2.5,.01),('nozzle','Nozzle diameter',.1,1.2,.05),('extrusion','Extrusion width',.1,1.5,.05),('target_mass','Target total printed mass (g)',.5,150,.5),('colour','Frame colour',tuple(doc.COLOURS)),('holder_colour','Separate battery holder colour',model.HOLDER_CHOICES),('motor_colour','Motor bell colour',model.MOTOR_CHOICES),('prop_colour','Propeller colour',model.PROP_CHOICES),('antenna_tip_colour','VTX antenna tip finish',model.ANTENNA_CHOICES),('references','Show component references',True)])]
 # Subsections are created from the existing independent field definitions.
 PAGES.insert(-1,('FPV','category-fpv.svg',[
- ('canopy_style','Canopy style',model.CANOPY_STYLES),('canopy_truss_retention','Camera retention',model.TRUSS_RETENTION),('camera_profile','Camera reference profile',tuple(fpv.CAMERAS)),('camera_w','Camera body width',5,50,.1),('camera_h','Camera body height',5,50,.1),('camera_d','Camera body depth',1,50,.1),('camera_lens_d','Lens barrel diameter',2,45,.1),('camera_lens_l','Lens barrel projection',1,30,.1),('camera_tilt','Camera tilt (°)',0,65,1),('camera_x','Camera X offset',-45,45,.5),('camera_y','Camera Y offset',-45,45,.5),('camera_z','Camera centre above board',.5,50,.1),('camera_side_hole','Camera side screw clearance diameter',.8,4,.1),('camera_side_y','Side screw offset along lens axis',-25,25,.1),('camera_side_z','Side screw vertical offset',-25,25,.1),('canopy_gap','Integrated mounting spacer height',.1,10,.1),('canopy_wall','Canopy wall thickness',.3,5,.1),('canopy_rail','Lower structural rail width',.8,8,.1),('canopy_strip_h','Minimum shell thickness',.35,5,.05),('canopy_vent_scale','Truss opening scale (0–1)',0,1,.05),('canopy_roof','Crown / roof',('Automatic','Open','Closed')),('canopy_lens_fit','Lens bore diameter adjustment',-.5,.5,.05),('canopy_tab_d','Mounting tab diameter',1,15,.1),('canopy_tab_h','Mounting tab thickness',.4,8,.1),('canopy_fit','Camera body fit clearance',0,2,.05),('canopy_ring_l','Lens collar length',.4,15,.1),('canopy_arch_width','Arch rib width',.8,8,.1),('canopy_arch_depth','Arch rib thickness',.6,5,.1),('canopy_arch_curve','Rear arch curvature',0,1,.05),('canopy_arch_base_curve','Base scallop depth',0,1,.05),('canopy_arch_split','Bottom collar split width',0,3,.1),('canopy_tripod_rib_width','Rib width',.8,5,.1),('canopy_tripod_rib_depth','Rib depth',.6,5,.1),('canopy_hood_extra','Crown height allowance',0,20,.1),('canopy_hood_l','Minimum shell depth',.5,40,.1),('canopy_colour','Canopy colour',tuple(doc.COLOURS)),('canopy_antenna','Rear VTX antenna mount',False),('canopy_antenna_bore','Antenna bore diameter',1,5,.1),('canopy_antenna_wall','Tube wall thickness',.5,2,.1),('canopy_antenna_length','Tube length',3,12,.1),('canopy_antenna_angle','Rearward angle from vertical (°)',0,60,1),('canopy_antenna_position','Rear hole height (%)',70,94,1),('canopy_antenna_side_entry','Front entry (snap-in slot)',True),('canopy_antenna_slot','Entry width / bore (0.4–1)',.4,1,.05),('canopy_antenna_zip_tie','Zip-tie retaining recess',True),('canopy_antenna_zip_width','Zip-tie recess width',1,4,.1),('canopy_antenna_zip_depth','Zip-tie recess depth',.2,1,.1)]))
+ ('canopy_style','Canopy style',model.CANOPY_STYLES),('camera_profile','Camera reference profile',tuple(fpv.CAMERAS)),('camera_w','Camera body width',5,50,.1),('camera_h','Camera body height',5,50,.1),('camera_d','Camera body depth',1,50,.1),('camera_lens_d','Lens barrel diameter',2,45,.1),('camera_lens_l','Lens barrel projection',1,30,.1),('camera_tilt','Camera tilt (°)',0,65,1),('camera_x','Camera X offset',-45,45,.5),('camera_y','Camera Y offset',-45,45,.5),('camera_z','Camera centre above board',.5,50,.1),('canopy_gap','Integrated mounting spacer height',.1,10,.1),('canopy_wall','Canopy wall thickness',.3,5,.1),('canopy_strip_h','Minimum shell thickness',.35,5,.05),('canopy_vent_scale','Opening scale (0–1)',0,1,.05),('canopy_cradle_h','Cradle tab thickness',.6,3,.05),('canopy_cradle_wall','Cradle wall thickness',.6,3,.05),('canopy_cradle_clearance','Cradle side clearance',.05,.6,.01),('canopy_tab_d','Mounting tab diameter',1,15,.1),('canopy_tab_h','Mounting tab thickness',.4,8,.1),('canopy_fit','Camera body fit clearance',0,2,.05),('canopy_hood_extra','Crown height allowance',0,20,.1),('canopy_colour','Canopy colour',tuple(doc.COLOURS)),('canopy_antenna','Rear VTX antenna hole',False),
+ ('camera_mount','Cradle mounting',model.CAMERA_MOUNTS),
+ ('camera_support_width','Screw support width',0,12,.1),
+ ('camera_side_pitch','Hole spacing (0 = single)',0,40,.1),
+ ('camera_side_hole','Screw clearance diameter',1,4,.05),
+ ('camera_side_y','Hole offset (+ toward lens)',-25,25,.05),
+ ('camera_side_z','Hole offset (+ up)',-25,25,.05),
+ ('canopy_side_count','Openings per row',0,5,1),
+ ('canopy_side_rows','Side rows (including base)',1,3,1),
+ ('canopy_rear_count','Rear openings',0,5,1),
+ ('canopy_panel_inset','Panel inset',1,3,.1),
+ ('canopy_panel_height','Window height',0,25,.1),
+ ('canopy_panel_length','Window length at base',0,25,.1),
+ ('canopy_side_y','Side offset (+ forward)',-15,15,.1),
+ ('canopy_side_z','Side offset (+ up)',-15,15,.1),
+ ('canopy_fin_style','Roof fins',model.FIN_OPTIONS),
+ ('canopy_fin_height','Fin height',2,10,.25),
+ ('canopy_fin_thickness','Front width',.8,2.4,.1),
+ ('canopy_fin_setback','Front setback',0,15,.1),
+ ('canopy_fin_extension','Rear extension',-3,12,.1),
+ ('canopy_fin_rear_width','Rear width per fin',0,8,.1),
+ ('canopy_fin_spacing','Rear centre spacing',0,12,.1),
+ ('canopy_antenna_angle','Elevation above horizontal (°)',20,35,1),
+ ('canopy_antenna_bore','Hole diameter',1,5,.1),
+ ('canopy_antenna_height','Centre above cradle underside',5,17.5,.1),
+ *[(f'canopy_{zone}_{key}',zone.title()+' '+label,*limits)
+   for zone,(lo,hi,wlo,whi) in model.VENT_LIMITS.items()
+   for key,label,limits in [('shape','vent shape',(model.SIDE_SHAPES if zone=='side' else model.VENT_SHAPES,)),('length','length',(lo,hi,.1)),('width','width / diameter',(wlo,whi,.1))]]
+]))
 PAGES[-1][2].extend([(k,label,True) for k,label in model.REFERENCE_FIELDS]+[('detail_fasteners','Detailed shared AIO and motor fasteners',True),('motor_ref_d','Motor bell diameter (0 = mounting pattern)',0,60,.1),('motor_shaft_d','Motor shaft diameter (0 = automatic)',0,10,.1),('motor_bell_h','Motor bell height (0 = automatic)',0,30,.1),('motor_neck_h','Exposed motor neck height (0 = automatic)',0,30,.1),('motor_ref_foot_h','Motor mounting foot height (0 = automatic)',0,30,.1),('motor_total_h','Foot underside to bell top (0 = automatic)',0,90,.1),('motor_shaft_h','Shaft height above bell top (0 = automatic)',0,60,.1),('prop_direction','Propeller rotation',model.PROP_DIRECTIONS),('aio_motor_connection','AIO motor connections',model.AIO_CONNECTIONS),('prop_blades','Propeller blade count',2,5,1),('prop_hub_h','Propeller hub height',.1,12,.1),('battery_cells','Battery cell count',1,8,1)])
 PAGES[-1][2].extend([
  ('mass_motor','Motor weight (each)',0,500,.05),('mass_prop','Propeller weight (each)',0,500,.01),
@@ -50,13 +78,17 @@ PAGES[-1][2].extend([
 GROUPS={
  'Layout':[('Motor layout', 'category-frame.svg',('front_spacing','rear_spacing','length','front_shift','rear_shift','prop','prop_z')),('Construction','category-arms.svg',('structure_profile','smooth_struts'))],
  'Guards':[('Dimensions','toolbar-new-whoop.svg',('clearance','wall','guard_height','guard_wall_tilt','guard_z','guard_lift')),('Profile and clearance','category-arms.svg',('inlet_flare','upper_rim_extra','upper_rim_height','outlet_flare','lower_rim_extra','lower_rim_height','aio_guard_relief','aio_guard_clearance_xy','aio_guard_clearance_z')),('Top duct lip','category-arms.svg',('top_lip_enabled','top_lip_extension','top_lip_thickness','top_lip_taper'))],
- 'Motors':[('Motor mounting','category-arms.svg',('motor_mount','motor_pad_shape','motor_pad_d','motor_pad_h','motor_pad_z','motor_pattern','motor_hole','motor_hole_layout','motor_rotation','motor_bore')),('Supports','category-frame.svg',('support_attachment','support_outer_height','support_outer_depth','support_pattern','support_pair_rotation','support_pair_count','support_pair_root_angle','support_pair_duct_angle','support_pair_fillet','support_count','support_layout','support_rotation','support_taper','support_width','support_tip_width','support_h','support_end_h','support_attach_z','support_sweep')),('Individual struts','category-structure.svg',()),('Reinforcement','category-tpu.svg',('support_junctions','support_ribs','rib_width','rib_h')),('Motor protection','category-hardware.svg',('motor_tabs','motor_base_d','motor_tab_gap','motor_tab_wall','motor_tab_h','motor_tab_angle','motor_screw_protection','motor_head_d','motor_foot_wall','motor_foot_h'))],
+ 'Motors':[('Motor mounting','category-arms.svg',('motor_mount','motor_pad_shape','motor_pad_d','motor_pad_h','motor_pad_z','motor_pattern','motor_hole','motor_hole_layout','motor_rotation','motor_bore_shape','motor_bore')),('Supports','category-frame.svg',('support_attachment','support_outer_height','support_outer_depth','support_pattern','support_pair_rotation','support_pair_count','support_pair_root_angle','support_pair_duct_angle','support_pair_fillet','support_count','support_layout','support_rotation','support_taper','support_width','support_tip_width','support_h','support_end_h','support_attach_z','support_sweep')),('Individual struts','category-structure.svg',()),('Reinforcement','category-tpu.svg',('support_junctions','support_ribs','rib_width','rib_h')),('Motor protection','category-hardware.svg',('motor_screw_protection','motor_head_d','motor_foot_wall','motor_foot_h'))],
  'Structure':[('Link defaults','category-arms.svg',('bridge_width','bridge_h','bridge_attach_z','vertical_curve','junction_extra','junction_length')),('Connections','category-frame.svg',()),('Gap reinforcement','category-tpu.svg',tuple(key for k,_ in model.INFILL_FIELDS for key in (k,k+'_style'))+('fill_h','fill_cross_width','fill_cross_h','fill_z')),('Post-to-bridge ties','category-structure.svg',tuple(k for k,_,_,_ in model.BRIDGE_TIE_FIELDS)+('tie_width','tie_height','tie_flare'))],
- 'Electronics':[('AIO board','category-hardware.svg',('aio_profile','aio_pitch_x','aio_pitch_y','aio_rotation','aio_x','aio_y','aio_w','aio_l','aio_h')),('Mounting','toolbar-hardware-references.png',('aio_fastening','post_d','post_h','post_hole','aio_nut_af','aio_nut_h','aio_thread_extra','post_pilot_d','post_top_depth','post_bottom_depth')+tuple(k for k,_ in model.AIO_MOUNT_FIELDS))],
+ 'Electronics':[('AIO board','category-hardware.svg',('aio_profile','aio_pitch_x','aio_pitch_y','aio_rotation','aio_x','aio_y','aio_w','aio_l','aio_h')),('Mounting','toolbar-hardware-references.png',('aio_fastening','post_d','post_h','post_hole','aio_nut_af','aio_nut_h','aio_thread_extra','post_pilot_d','post_top_depth','post_bottom_depth')+tuple(k for k,_ in model.AIO_MOUNT_FIELDS)),('Mounting platforms','toolbar-hardware-references.png',tuple(k for k,_ in model.AIO_PLATFORM_FIELDS)+('aio_platform_width','aio_platform_height'))],
  'Battery':[('Battery and fit','category-battery.svg',('battery_enabled','battery_w','battery_l','battery_h','battery_clearance','battery_y')),('Holder','category-tpu.svg',('battery_mount','battery_holder_style','battery_align_motor_pads','battery_auto_route','battery_wall','battery_suspended_rail_h','battery_band','battery_spacing','battery_ladder_spacing','battery_ladder_band','battery_ladder_middle','battery_ladder_rung','battery_open_spacing','battery_open_width','battery_open_count','battery_frame_spacing','battery_frame_rung','battery_suspended_lower_h','battery_frame_count','battery_frame_top_count','battery_frame_top_width','battery_suspended_upper_h','battery_suspended_upper_offset','battery_frame_lip','battery_suspended_inset','battery_frame_corner_z','battery_frame_corner_h','battery_frame_anchor_width','battery_frame_anchor_z','battery_frame_anchor_height','battery_frame_anchor_count','battery_frame_anchor_angle_1','battery_frame_anchor_angle_2','battery_frame_anchor_angle_3','battery_frame_aio_left','battery_frame_aio_front','battery_frame_aio_right','battery_frame_aio_rear','battery_mount_width','battery_tab_h','battery_head_gap','battery_tool_d')),('Reinforcement','category-tpu.svg',('battery_side_reinforcement','battery_bottom_reinforcement','battery_side_extra','battery_bottom_extra','battery_cross_width','battery_web_extra'))],
- 'FPV':[('Camera','category-fpv.svg',('canopy_style','canopy_truss_retention','camera_profile','camera_w','camera_h','camera_d','camera_lens_d','camera_lens_l','camera_tilt','camera_x','camera_y','camera_z','camera_side_hole','camera_side_y','camera_side_z')),('Canopy','category-tpu.svg',('canopy_gap','canopy_wall','canopy_rail','canopy_strip_h','canopy_vent_scale','canopy_roof','canopy_lens_fit','canopy_tab_d','canopy_tab_h','canopy_fit','canopy_ring_l','canopy_arch_width','canopy_arch_depth','canopy_arch_curve','canopy_arch_base_curve','canopy_arch_split','canopy_tripod_rib_width','canopy_tripod_rib_depth','canopy_hood_extra','canopy_hood_l','canopy_colour')),('VTX antenna','category-fpv.svg',('canopy_antenna','canopy_antenna_bore','canopy_antenna_wall','canopy_antenna_length','canopy_antenna_angle','canopy_antenna_position','canopy_antenna_side_entry','canopy_antenna_slot','canopy_antenna_zip_tie','canopy_antenna_zip_width','canopy_antenna_zip_depth')),('Virtual camera view','category-fpv.svg',())],
+ 'FPV':[('Camera','category-fpv.svg',('canopy_style','camera_profile','camera_w','camera_h','camera_d','camera_lens_d','camera_lens_l','camera_tilt','camera_x','camera_y','camera_z','camera_mount','camera_side_hole','camera_side_y','camera_side_z','camera_side_pitch','camera_support_width')),
+ ('Canopy','category-tpu.svg',('canopy_gap','canopy_wall','canopy_strip_h','canopy_cradle_h','canopy_cradle_wall','canopy_cradle_clearance','canopy_tab_d','canopy_tab_h','canopy_fit','canopy_hood_extra','canopy_colour')),
+ ('Vents','category-tpu.svg',('canopy_vent_scale','canopy_side_shape','canopy_side_count','canopy_side_rows','canopy_panel_inset','canopy_panel_height','canopy_panel_length','canopy_side_length','canopy_side_width','canopy_side_y','canopy_side_z','canopy_rear_shape','canopy_rear_count','canopy_rear_length','canopy_rear_width')),
+ ('Attachments','category-tpu.svg',('canopy_fin_style','canopy_fin_height','canopy_fin_thickness','canopy_fin_setback','canopy_fin_extension','canopy_fin_rear_width','canopy_fin_spacing')),
+ ('VTX antenna','category-fpv.svg',('canopy_antenna','canopy_antenna_bore','canopy_antenna_height','canopy_antenna_angle')),('Virtual camera view','category-fpv.svg',())],
  'Finishing':[('Weight / AUW','category-finishing.svg',model.MASS_FIELDS),('Manufacturing','category-finishing.svg',('material','density','nozzle','extrusion','target_mass')),('Appearance','category-frame.svg',('colour','holder_colour','motor_colour','prop_colour','antenna_tip_colour','references')),('Detailed references','toolbar-hardware-references.png',tuple(k for k,_ in model.REFERENCE_FIELDS)+('detail_fasteners','motor_ref_d','motor_shaft_d','motor_bell_h','motor_neck_h','motor_ref_foot_h','motor_total_h','motor_shaft_h','prop_direction','aio_motor_connection','prop_blades','prop_hub_h','battery_cells'))]}
-NON_LENGTH={'support_pair_count','support_pair_rotation','support_pair_root_angle','support_pair_duct_angle','canopy_antenna_position','canopy_antenna_slot','canopy_antenna_angle','canopy_vent_scale','motor_tab_angle','vertical_curve','motor_rotation','support_count','support_rotation','aio_rotation','density','target_mass','camera_tilt','prop_blades','battery_cells','battery_open_count','battery_frame_count','battery_frame_top_count','battery_frame_anchor_count','battery_frame_anchor_angle_1','battery_frame_anchor_angle_2','battery_frame_anchor_angle_3'} | set(model.MASS_FIELDS)
+NON_LENGTH={'canopy_side_count','canopy_side_rows','canopy_rear_count','support_pair_count','support_pair_rotation','support_pair_root_angle','support_pair_duct_angle','canopy_antenna_position','canopy_antenna_slot','canopy_antenna_angle','canopy_vent_scale','vertical_curve','motor_rotation','support_count','support_rotation','aio_rotation','density','target_mass','camera_tilt','prop_blades','battery_cells','battery_open_count','battery_frame_count','battery_frame_top_count','battery_frame_anchor_count','battery_frame_anchor_angle_1','battery_frame_anchor_angle_2','battery_frame_anchor_angle_3'} | set(model.MASS_FIELDS)
 
 
 def _exec(dialog):return dialog.exec() if hasattr(dialog,'exec') else dialog.exec_()
@@ -151,6 +183,20 @@ class Preview(ZoomView):
                             for pts in model.frame_ladder_ramp_footprints(p,key,a,b,z,h,slot):poly(pts,hp,hb)
                 except (ValueError,TypeError,KeyError,OverflowError):pass
         specs=[];n=4*model.supports_per_motor(p)
+        if model.aio_platform_posts(p) and (want('Electronics') or want('Structure')):
+            try:
+                for (x,y),paths in model.aio_platform_outlines(p).values():
+                    radius=p.post_d/2+p.aio_platform_width
+                    path=QtGui.QPainterPath()
+                    path.addEllipse(QtCore.QPointF(x,-y),radius,radius)
+                    for pts in paths:path=path.united(self.exterior_link_path(p,pts))
+                    for mx,my in ms.values():
+                        cut=QtGui.QPainterPath()
+                        bore=min(ri for _,ri,_ in model.guard_profile(p))
+                        cut.addEllipse(QtCore.QPointF(mx,-my),bore,bore)
+                        path=path.subtracted(cut)
+                    s.addPath(path,pen,QtGui.QBrush(c.lighter(125)))
+            except (ValueError,TypeError,KeyError,OverflowError):pass
         if want('Structure') or want('Motors'):
             try:specs=list(model.beam_specs(p))
             except (ValueError,TypeError,KeyError,OverflowError):pass
@@ -206,10 +252,10 @@ class Preview(ZoomView):
                     for dx,dy in model.holes(p,motor):ellipse(x+dx,y+dy,p.motor_head_d/2+p.motor_foot_wall,pen,brush)
                 if p.motor_pad_shape=='Round':ellipse(x,y,p.motor_pad_d/2,pen,brush)
                 else:poly([(x+u,y+v) for u,v in model.pad_outline(p,motor)],pen,brush)
-                for pts in model.motor_tab_foundations(p,motor):poly(pts,pen,brush)
-                for pts in model.motor_tab_polygons(p,motor):poly(pts,pen,brush)
                 cutout=QtGui.QBrush(QtGui.QColor('#ffffff'))
-                if p.motor_bore>0:ellipse(x,y,p.motor_bore/2,QtGui.QPen(QtCore.Qt.NoPen),cutout)
+                if model.lobed_bore(p):
+                    poly([(x+u,y+v) for u,v in model.bore_outline(p,motor)],QtGui.QPen(QtCore.Qt.NoPen),cutout)
+                elif p.motor_bore>0:ellipse(x,y,p.motor_bore/2,QtGui.QPen(QtCore.Qt.NoPen),cutout)
                 for dx,dy in model.holes(p,motor):ellipse(x+dx,y+dy,p.motor_hole/2,QtGui.QPen(QtCore.Qt.NoPen),cutout)
                 if p.references and p.motor_mount!='No holes' and p.motor_hole_layout=='Mirrored':
                     ux,uy=model.motor_exit_direction(p,motor)
@@ -258,6 +304,11 @@ class Preview(ZoomView):
                 visible_cc=cc.darker(150) if cc.lightness()>200 else cc
                 cp=QtGui.QPen(visible_cc);cp.setWidthF(.22);cp.setJoinStyle(QtCore.Qt.RoundJoin)
                 for path in paths:poly([(x,y) for x,y,z in path],cp,QtGui.QBrush(QtCore.Qt.NoBrush))
+                if p.canopy_style==model.SPLIT_CANOPY and paths:
+                    teal=QtGui.QPen(QtGui.QColor('#008c83'))
+                    teal.setWidthF(.22)
+                    for path in cmod.teardrop.cradle_paths(p):
+                        poly([(x,y) for x,y,z in path],teal,QtGui.QBrush(QtGui.QColor(22,183,165,90)))
                 for x,y in cmod.mount_points(p).values():
                     ellipse(x,y,p.canopy_tab_d/2,pen,QtGui.QBrush(cc));ellipse(x,y,p.post_hole/2,pen,QtGui.QBrush(QtCore.Qt.NoBrush))
                 if radius>0:
@@ -400,12 +451,13 @@ class WhoopDialog(QtWidgets.QDialog):
                         w=QtWidgets.QCheckBox();w.toggled.connect(self.changed)
                     else:
                         low,high,step=limits
-                        w=QtWidgets.QSpinBox() if key in ('support_count','support_pair_count','prop_blades','battery_cells','battery_open_count','battery_frame_count','battery_frame_top_count','battery_frame_anchor_count') else (QtWidgets.QDoubleSpinBox() if key in NON_LENGTH else LengthDisplaySpinBox())
-                        if key not in ('support_count','support_pair_count','prop_blades','battery_cells','battery_open_count','battery_frame_count','battery_frame_top_count','battery_frame_anchor_count'):w.setDecimals(3)
+                        w=QtWidgets.QSpinBox() if key in ('support_count','support_pair_count','prop_blades','battery_cells','battery_open_count','battery_frame_count','battery_frame_top_count','battery_frame_anchor_count','canopy_side_count','canopy_side_rows','canopy_rear_count') else (QtWidgets.QDoubleSpinBox() if key in NON_LENGTH else LengthDisplaySpinBox())
+                        if key not in ('support_count','support_pair_count','prop_blades','battery_cells','battery_open_count','battery_frame_count','battery_frame_top_count','battery_frame_anchor_count','canopy_side_count','canopy_side_rows','canopy_rear_count'):w.setDecimals(3)
                         w.setRange(low,high);w.setSingleStep(step)
                         if key not in NON_LENGTH:w.setSuffix(' mm');w.set_inches(bool(self.units.currentIndex()))
                         elif key in model.MASS_FIELDS:w.setSuffix(' g')
                         elif key.startswith('battery_frame_anchor_angle_'):w.setSuffix('°')
+                        if key in ('canopy_panel_height','canopy_panel_length','canopy_fin_rear_width','canopy_fin_spacing','camera_support_width'):w.setSpecialValueText('Auto')
                         w.valueChanged.connect(self.changed)
                     self.widgets[key]=w;f.addRow(label,w);self.field_labels[key]=f.labelForField(w);set_field_tip(f,w,FIELD_TIPS[key])
                 if name=='Electronics' and section_name=='Mounting':
@@ -416,9 +468,8 @@ class WhoopDialog(QtWidgets.QDialog):
                     self.weight_breakdown=_label('');v.addWidget(self.weight_breakdown)
                     b=QtWidgets.QPushButton('Calculate weight / AUW');b.setToolTip(ACTION_TIPS['Calculate weight / AUW']);b.setAutoDefault(False);b.clicked.connect(self.calculate);v.addWidget(b)
                 if name=='FPV' and section_name=='Camera':
-                    combo=QtWidgets.QComboBox();combo.addItems(list(fpv.COMBINATIONS));f.addRow('Camera / AIO combination',combo);set_field_tip(f,combo,'Choose a camera and AIO combination, then load its dimensions. You can edit the loaded dimensions afterwards.')
-                    b=QtWidgets.QPushButton('Load camera and AIO dimensions');b.setToolTip(ACTION_TIPS['Load camera and AIO dimensions']);b.clicked.connect(lambda _,c=combo:self.load_fpv_combination(c.currentText()));v.addWidget(b)
-                    v.addWidget(_label('Dimensions remain editable. Lens/body split, side mounting axes and board component placement are estimates; measure actual hardware.'))
+                    self.mount_note=_label('')
+                    v.addWidget(self.mount_note)
                 if name=='Guards' and section_name=='Profile and clearance':v.addWidget(_label('Duct wall inclination changes the angle of the duct walls themselves. The duct stays centred on the motor and the lower opening stays fixed. Positive values widen the top opening; negative values narrow it. Inner and outer walls move together so the nominal wall thickness stays constant.'))
                 if name=='Guards' and section_name=='Top duct lip':v.addWidget(_label('Add a continuous outward lip to all four ducts, within the existing guard height. Extension is radial and added to the existing flare and rim. Thickness sets the full-extension band; the underside taper blends it into the original wall. The propeller opening is unchanged.'))
                 if name=='Motors' and section_name=='Individual struts':
@@ -427,8 +478,23 @@ class WhoopDialog(QtWidgets.QDialog):
                 if name=='Structure' and section_name=='Post-to-bridge ties':v.addWidget(_label('Add a single reinforcing tie from each selected AIO post to the middle of its existing duct-to-duct bridge. If multiple bridges span the same ducts, the outermost one is used. Width, height and flared junctions are adjustable; both ends follow their actual landing height.'))
                 if name=='Structure' and section_name=='Gap reinforcement':v.addWidget(_label('Select any central, inter-duct or AIO-to-duct gap and choose solid fill, crossed struts or both. Crossed strut height is measured above the fill when both are selected. Set base Z so reinforcement joins the frame. Exact CAD trims component envelopes and checks connectivity.'))
                 if name=='FPV' and section_name=='Canopy':
-                    self.tripod_reference=QtWidgets.QPushButton('Load three-point 35° reference dimensions');self.tripod_reference.setAutoDefault(False);self.tripod_reference.clicked.connect(self.load_tripod_reference);v.addWidget(self.tripod_reference)
-                    v.addWidget(_label('Three-point channel canopy uses the left, right and front mounting axes. Other styles retain four mounting seats. Check lens fit, fasteners and slicer overhangs.'))
+                    self.teardrop_reference=QtWidgets.QPushButton('Load C03 vented shell • 30°')
+                    self.teardrop_reference.setAutoDefault(False)
+                    self.teardrop_reference.setToolTip('Load C03 camera and cradle dimensions. Keep vent shapes, antenna settings and AIO mounting points.')
+                    self.teardrop_reference.clicked.connect(self.load_teardrop_reference)
+                    v.addWidget(self.teardrop_reference)
+                    self.teardrop_note=_label('The teal cradle shares the left, right and front screws. Only the shell uses the rear screw. Slide the camera down the angled channels. Guide the lens into the shell from below before seating the plate. Verify grip and screw length.')
+                    v.addWidget(self.teardrop_note)
+                if name=='FPV' and section_name=='Vents':
+                    self.vent_info=_label('')
+                    v.addWidget(self.vent_info)
+                    v.addWidget(_label('Counts are upper limits. Reduce width or panel inset to fit more openings. Follow panel divides the side face into tapered windows.'))
+                if name=='FPV' and section_name=='Attachments':
+                    self.fin_info=_label('')
+                    v.addWidget(self.fin_info)
+                    v.addWidget(_label('Zero setback starts at the front roof edge. Positive extension follows the rear slope. Negative values stop on the roof. Auto rear width matches the front.'))
+                if name=='FPV' and section_name=='VTX antenna':
+                    v.addWidget(_label('The hole points rearward and upward from the centre of the back panel. Nearby rear vents are omitted to leave material around it.'))
                 if name=='Finishing' and section_name=='Detailed references':v.addWidget(_label('Detailed hardware models are approximate visual references. Simple references remain available independently. Reference solids are never included in printed mass or exports.'))
                 if name=='Battery' and section_name=='Holder':v.addWidget(_label('Integrated or detachable on the existing AIO through-holes. Inspect supports and fastener length.'))
                 v.addStretch(1)
@@ -690,16 +756,8 @@ class WhoopDialog(QtWidgets.QDialog):
             except (ValueError,AttributeError):raise ValueError(f'Connection row {i+1}: enter valid numeric dimensions.')
         data['links']=rows;data['support_overrides']=self._strut_overrides
         p=model.Parameters.from_dict(data)
-        if p.canopy_style==model.TRIPOD_CANOPY:
-            for k in ('canopy_wall','canopy_rail','canopy_strip_h','canopy_tab_h','canopy_tab_d','canopy_tripod_rib_width','canopy_tripod_rib_depth','canopy_ring_l'):
-                w=self.widgets[k];v=getattr(p,k)
-                if abs(w.value()-v)>1e-8:
-                    blocked=w.blockSignals(True)
-                    try:w.setValue(v)
-                    finally:w.blockSignals(blocked)
         return p
     def set_values(self,p):
-        p=model.tripod_printable_dimensions(p)
         # Never silently clamp a saved design to the controls' current ranges.
         for k,w in self.widgets.items():
             val=getattr(p,k)
@@ -724,14 +782,20 @@ class WhoopDialog(QtWidgets.QDialog):
         # Keep the last exact build until another succeeds; signature checks
         # prevent use of stale shapes and allow undoing a parameter edit cheaply.
         if not old:self.refresh()
-    def load_tripod_reference(self,*_):
+    def load_teardrop_reference(self,*_):
         from dataclasses import replace
         p=fpv.with_camera(self.values(),'BETAFPV C03')
-        self.set_values(replace(p,canopy_style=model.TRIPOD_CANOPY,camera_tilt=35,camera_x=0.,camera_y=5.7,camera_z=9.75+p.canopy_gap,canopy_wall=.8,canopy_strip_h=.85,canopy_rail=1.8,canopy_tab_d=4.5,canopy_tab_h=1.,canopy_fit=.05,canopy_ring_l=2.2,canopy_lens_fit=0.,canopy_tripod_rib_width=2.1,canopy_tripod_rib_depth=2.))
+        self.set_values(replace(p,canopy_style=model.SPLIT_CANOPY,camera_tilt=30.,
+            camera_x=0.,camera_y=3.,camera_z=11.3,canopy_gap=.8,canopy_wall=1.,
+            canopy_strip_h=.85,canopy_rail=2.8,canopy_tab_d=4.6,canopy_tab_h=1.08,
+            canopy_fit=.09,canopy_ring_l=3.2,canopy_lens_fit=-.1,canopy_hood_extra=.8,
+            canopy_vent_scale=1.,canopy_cradle_h=1.15,canopy_cradle_wall=1.04,
+            canopy_cradle_clearance=.18))
     def change_units(self,index):
         save_preference(bool(index))
         for w in self.widgets.values():
             if isinstance(w,LengthDisplaySpinBox):w.set_inches(bool(index))
+        self.refresh()
         for _,w,_,_ in getattr(self,"_strut_fields",{}).values():
             if isinstance(w,LengthDisplaySpinBox):w.set_inches(bool(index))
         if not self._loading:
@@ -824,14 +888,24 @@ class WhoopDialog(QtWidgets.QDialog):
         def set_visibility(key,on):visibility[key]=bool(on)
         for k in self.widgets:
             if (k.startswith('camera_') or k.startswith('canopy_')) and k!='canopy_style':set_visibility(k,p.canopy_style!='None')
+        screws=model.camera_side_fastening(p)
+        for key in ('camera_side_hole','camera_side_y','camera_side_z','camera_side_pitch','camera_support_width'):
+            set_visibility(key,screws)
+        self.mount_note.setText(('Side screws • Positive spacing adds a second screw on each side. Offsets start at the body centre and rotate with the camera. Verify estimated axes and clearance before printing.' if screws else
+                                 'Press fit • No side holes. Select Side screws for a threaded case or adapter.') if p.canopy_style!='None' else '')
+        if screws:
+            width=model.camera_support_width(p)
+            size=f'{width/25.4:.3f} in' if self.units.currentIndex() else f'{width:.2f} mm'
+            limited=' (minimum for this hole)' if 0<p.camera_support_width<width else ''
+            self.mount_note.setText(f'Support width {size}{limited}. Adjust thickness under Canopy → Cradle wall thickness.\n'+self.mount_note.text())
         antenna_available=model.antenna_supported(p)
         antenna_on=model.antenna_enabled(p)
-        tube_on=antenna_on and p.canopy_style==model.OPEN_CANOPY
+
         set_visibility('canopy_antenna',antenna_available)
         inner,page=self.locations['canopy_antenna']
         button=inner.buttons[inner.indexOf(page)]
         button.setEnabled(antenna_available)
-        button.setToolTip('Rear antenna mount is not available for this canopy style.' if not antenna_available else 'Rear VTX antenna mount')
+        button.setToolTip('Select the vented shell to enable the rear antenna hole.' if not antenna_available else 'Rear VTX antenna hole')
         if not antenna_available:
             checkbox=self.widgets['canopy_antenna']
             blocked=checkbox.blockSignals(True)
@@ -839,26 +913,68 @@ class WhoopDialog(QtWidgets.QDialog):
             finally:checkbox.blockSignals(blocked)
             if inner.currentWidget() is page:inner.setCurrentWidget(self.locations['canopy_style'][1])
         set_visibility('canopy_antenna_bore',antenna_on)
-        set_visibility('canopy_antenna_angle',tube_on)
-        set_visibility('canopy_antenna_position',antenna_on and p.canopy_style==model.SCULPTED_CANOPY)
-        for k in ('canopy_antenna_wall','canopy_antenna_length','canopy_antenna_side_entry','canopy_antenna_zip_tie'):
-            set_visibility(k,tube_on)
-        set_visibility('canopy_antenna_slot',tube_on and p.canopy_antenna_side_entry)
-        for k in ('canopy_antenna_zip_width','canopy_antenna_zip_depth'):
-            set_visibility(k,tube_on and p.canopy_antenna_zip_tie)
-        set_visibility('canopy_truss_retention',p.canopy_style not in ('None',model.ARCH_CANOPY,model.TRIPOD_CANOPY) and p.camera_profile not in model.SCREWLESS_CAMERAS)
-        side=model.camera_side_fastening(p)
-        for k in ('camera_side_hole','camera_side_y','camera_side_z'):set_visibility(k,side)
-        set_visibility('canopy_lens_fit',model.lens_retention(p))
-        set_visibility('canopy_ring_l',model.lens_retention(p) or p.canopy_style==model.TRUSS_CANOPY)
-        for k in ('canopy_arch_width','canopy_arch_depth','canopy_arch_curve','canopy_arch_base_curve','canopy_arch_split'):set_visibility(k,p.canopy_style==model.ARCH_CANOPY)
-        for k in ('canopy_tripod_rib_width','canopy_tripod_rib_depth'):set_visibility(k,p.canopy_style==model.TRIPOD_CANOPY)
-        self.tripod_reference.setVisible(p.canopy_style==model.TRIPOD_CANOPY)
-        set_visibility('canopy_hood_extra',p.canopy_style not in ('None',model.TRIPOD_CANOPY))
-        set_visibility('canopy_hood_l',p.canopy_style==model.SCULPTED_CANOPY)
-        set_visibility('canopy_strip_h',p.canopy_style not in ('None',model.ARCH_CANOPY))
-        set_visibility('canopy_vent_scale',p.canopy_style==model.OPEN_CANOPY)
-        set_visibility('canopy_roof',False)
+        set_visibility('canopy_antenna_height',antenna_on)
+        set_visibility('canopy_antenna_angle',antenna_on)
+        for key in ('canopy_fin_height','canopy_fin_thickness','canopy_fin_setback','canopy_fin_extension','canopy_fin_rear_width','canopy_fin_spacing'):
+            set_visibility(key,antenna_available and p.canopy_fin_style!='None'
+                           and (key!='canopy_fin_spacing' or p.canopy_fin_style=='Twin fins'))
+        self.fin_info.setText('')
+        if antenna_available and p.canopy_fin_style!='None':
+            from .canopy_teardrop import Design,fin_profiles
+            try:
+                actual={}
+                fin_profiles(Design(p),actual)
+                labels={'setback':'Front setback','extension':'Rear extension','width':'Rear width'}
+                if p.canopy_fin_style=='Twin fins':labels['spacing']='Rear centre spacing'
+                def measure(x):
+                    return f'{x/25.4:.3f} in' if self.units.currentIndex() else f'{x:.2f} mm'
+                text='Fitted fins\n'+'   •   '.join(label+' '+measure(actual[k]) for k,label in labels.items())
+                requested=(p.canopy_fin_setback,p.canopy_fin_extension,p.canopy_fin_rear_width or p.canopy_fin_thickness,p.canopy_fin_spacing or actual['spacing'])
+                if any(abs(actual[k]-v)>.005 for k,v in zip(labels,requested)):
+                    text+='\nLimited by the roof, rear vents, antenna or screw clearance.'
+                self.fin_info.setText(text)
+            except ValueError as exc:self.fin_info.setText(str(exc))
+        active_sides=antenna_available and p.canopy_side_shape!='Closed' and p.canopy_side_count>0
+        for key in ('canopy_panel_inset','canopy_panel_height','canopy_panel_length'):
+            set_visibility(key,active_sides and p.canopy_side_shape=='Follow panel')
+        for key in ('canopy_side_rows','canopy_side_y','canopy_side_z'):
+            set_visibility(key,active_sides)
+        if antenna_available:
+            from .canopy_teardrop import Design, side_layout
+            try:
+                fitted={}
+                sides=len(side_layout(Design(p),fitted))
+                rear=len(model.rear_vent_rows(p))
+                info=f'Fitted openings   •   {sides} per side   •   {rear} rear'
+                if sides:
+                    inch=bool(self.units.currentIndex())
+                    def dim(x):
+                        if abs(x)<.005:x=0.
+                        return f'{x/25.4:.3f} in' if inch else f'{x:.2f} mm'
+                    if p.canopy_side_rows>1:
+                        info+=f"\nRows fitted   •   {fitted['rows']} of {p.canopy_side_rows}   •   minimum gap {dim(fitted['web'])}"
+                        if fitted['rows']<p.canopy_side_rows:
+                            info+='\nLower the base or reduce the opening size to fit more rows.'
+                    if 'height' in fitted:
+                        info+=f"\nHeight {dim(fitted['height'])}   •   Base lengths (bottom up) " + ' / '.join(dim(x) for x in fitted['lengths'])
+                    info+=f"\nApplied offsets   •   forward {dim(fitted['y'])}   •   up {dim(fitted['z'])}"
+                    if abs(fitted['y']-p.canopy_side_y)>.005 or abs(fitted['z']-p.canopy_side_z)>.005:
+                        info+='\nTravel limited by the panel edge. Reduce opening size for more travel.'
+                elif active_sides and p.canopy_vent_scale:
+                    info+='\nNo side opening fits. Try a smaller inset or a larger opening scale.'
+                self.vent_info.setText(info)
+            except ValueError as exc:self.vent_info.setText(str(exc))
+        else:self.vent_info.setText('Select the vented shell to edit openings.')
+        for zone in model.VENT_LIMITS:
+            prefix='canopy_'+zone+'_'
+            shape=getattr(p,prefix+'shape')
+            enabled=antenna_available and shape!='Closed'
+            set_visibility(prefix+'count',enabled)
+            enabled=enabled and shape!='Follow panel' and getattr(p,prefix+'count')>0
+            set_visibility(prefix+'length',enabled and shape!='Circles')
+            set_visibility(prefix+'width',enabled)
+        self.teardrop_reference.setVisible(antenna_available)
+        self.teardrop_note.setVisible(antenna_available)
         for k,flag in [('motor_ref_d',p.detail_motors),('motor_bell_h',p.detail_motors),('motor_neck_h',p.detail_motors and not p.motor_total_h),('motor_ref_foot_h',p.detail_motors),('motor_total_h',p.detail_motors),('motor_shaft_h',p.detail_motors),('motor_shaft_d',p.detail_motors or p.detail_props),('prop_direction',p.detail_props),('aio_motor_connection',p.detail_aio),('prop_blades',p.detail_props),('prop_hub_h',p.detail_props or p.detail_motors),('battery_cells',p.detail_battery and p.battery_enabled)]:set_visibility(k,flag)
         set_visibility('detail_camera',p.canopy_style!='None')
         set_visibility('detail_antenna',antenna_on)
@@ -875,6 +991,7 @@ class WhoopDialog(QtWidgets.QDialog):
         self.field_labels['support_attach_z'].setText('Duct landing height above lower rim' if model.straight_support(p) else 'Support joint Z / underside overlap')
         set_visibility('support_sweep',not model.straight_support(p))
         set_visibility('support_pair_fillet',model.paired_support(p) and not model.straight_support(p))
+        for k in ('aio_platform_width','aio_platform_height'):set_visibility(k,bool(model.aio_platform_posts(p)))
         for k in ('post_pilot_d','post_top_depth','mass_top_aio','mass_top_canopy'):set_visibility(k,model.top_fastening(p))
         for k in ('mass_aio_fastener','mass_canopy_fastener','aio_nut_af','aio_nut_h','aio_thread_extra'):set_visibility(k,not model.top_fastening(p))
         for k in ('post_bottom_depth','mass_holder_screw'):set_visibility(k,model.separate_holder_screws(p))
@@ -885,9 +1002,9 @@ class WhoopDialog(QtWidgets.QDialog):
         set_visibility('vertical_curve',p.structure_profile=='Curved')
         set_visibility('smooth_struts',p.structure_profile=='Curved')
         for k in ('motor_pattern','motor_hole','motor_screw_protection'):set_visibility(k,p.motor_mount!='No holes')
-        set_visibility('motor_hole_layout',p.motor_mount!='No holes' or p.motor_tabs)
-        set_visibility('motor_rotation',p.motor_mount!='No holes' or p.motor_tabs)
-        for k in ('motor_base_d','motor_tab_gap','motor_tab_wall','motor_tab_h','motor_tab_angle'):set_visibility(k,p.motor_tabs)
+        set_visibility('motor_hole_layout',p.motor_mount!='No holes')
+        set_visibility('motor_bore_shape',p.motor_mount=='3-hole')
+        set_visibility('motor_rotation',p.motor_mount!='No holes')
         for k in ('motor_head_d','motor_foot_wall','motor_foot_h'):set_visibility(k,p.motor_screw_protection and p.motor_mount!='No holes')
         for k in self.widgets:
             if k.startswith('battery_') and k!='battery_enabled':set_visibility(k,p.battery_enabled)
@@ -1070,9 +1187,6 @@ class WhoopDialog(QtWidgets.QDialog):
             self._assembly=assembly;self._holders=assembly.holders;self._body=assembly.body;self._signature=sig
         self._exact_failure=None
         return self._body
-    def load_fpv_combination(self,name):
-        try:self.set_values(fpv.with_combination(self.values(),name))
-        except Exception as exc:QtWidgets.QMessageBox.warning(self,'FPV hardware',str(exc))
     def camera_workspace_changed(self,*_):
         active=(self.tabs.currentWidget() is self.camera_view_category and
                 self.camera_view_category.currentWidget() is self.camera_view_page)
